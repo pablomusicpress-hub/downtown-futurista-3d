@@ -74,8 +74,20 @@
       #stick{ position:fixed; z-index:11; width:124px; height:124px; border-radius:50%; display:none;
         left:16px; bottom:calc(84px + env(safe-area-inset-bottom));
         border:1px solid rgba(56,225,255,.4); background:rgba(10,16,26,.45); touch-action:none; }
+      /* Zona de reversa: SOLO el sector inferior del círculo (centrado abajo,
+         ~70°). El resto del borde —incluidos izquierda y derecha a fondo—
+         nunca es reversa: es solo giro. Se pinta tenue en rojo/ámbar. */
+      #stick::before{ content:""; position:absolute; inset:0; border-radius:50%; pointer-events:none;
+        background:conic-gradient(from 0deg, transparent 0deg, transparent 145deg, rgba(255,95,90,.28) 145deg, rgba(255,95,90,.28) 215deg, transparent 215deg, transparent 360deg); }
+      #stick::after{ content:"REV"; position:absolute; left:50%; bottom:5px; transform:translateX(-50%);
+        font-size:8px; font-weight:800; letter-spacing:.14em; color:rgba(255,170,160,.95); pointer-events:none;
+        font-family:ui-monospace,Menlo,Consolas,monospace; }
       #stickKnob{ position:absolute; left:50%; top:50%; width:52px; height:52px; border-radius:50%;
-        transform:translate(-50%,-50%); background:rgba(56,225,255,.25); border:1px solid rgba(56,225,255,.7); }
+        transform:translate(-50%,-50%); background:rgba(56,225,255,.25); border:1px solid rgba(56,225,255,.7);
+        transition:background .12s ease, border-color .12s ease; }
+      /* Feedback al entrar en reversa: el knob se tiñe rojo solo en esa zona */
+      #stick.rev{ border-color:rgba(255,95,90,.75); }
+      #stick.rev #stickKnob{ background:rgba(255,95,90,.38); border-color:rgba(255,120,110,.9); }
       body.fly #stick, body.car #stick{ display:block; }
       #altBtns{ position:fixed; z-index:11; right:16px; bottom:calc(84px + env(safe-area-inset-bottom));
         display:none; flex-direction:column; gap:10px; }
@@ -2775,16 +2787,38 @@
       window.addEventListener('keyup', function(e){ keys[e.code] = false; });
 
       var stick = document.getElementById('stick'), knob = document.getElementById('stickKnob'), stickId = null;
+      /* --- Mapeo del joystick (arregla el giro que se iba a reversa) ---
+         Antes: mitad para arriba = avanzar, mitad para abajo = reversa.
+         Empujar a fondo a la derecha/izquierda con cualquier inclinación
+         hacia abajo ya metía reversa.
+         Ahora:
+         · Arriba (joy.y < 0): avanzar, con mini zona muerta central.
+         · Lados (izquierda/derecha a fondo, joy.y entre -1 y +0.55): SOLO
+           giro/desplazamiento lateral, acelerador en 0. Nunca reversa.
+         · Reversa: SOLO en la partecita de abajo (joy.y > 0.55), incluidas
+           las diagonales inferiores. Ahí se remapea 0.55→1.0 a 0→-1 para
+           que la reversa siga teniendo recorrido completo y progresivo. */
+      var REV_START = 0.55;
+      function joyForward(){
+        var y = joy.y;
+        if (y < 0) return (y > -0.07) ? 0 : -y;         /* avanzar */
+        if (y <= REV_START) return 0;                   /* lados y medio: neutro */
+        return -((y - REV_START) / (1 - REV_START));    /* reversa, solo abajo */
+      }
+      function joySteer(){
+        return Math.abs(joy.x) < 0.06 ? 0 : joy.x;
+      }
       function stickMove(e){
         var r = stick.getBoundingClientRect(), cx = r.left + r.width/2, cy = r.top + r.height/2;
         var dx = e.clientX - cx, dy = e.clientY - cy, max = r.width/2 - 8;
         var len = Math.hypot(dx, dy); if (len > max){ dx *= max/len; dy *= max/len; }
         joy.x = dx/max; joy.y = dy/max;
+        stick.classList.toggle('rev', joy.y > REV_START);
         knob.style.transform = 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px))';
       }
       stick.addEventListener('pointerdown', function(e){ stickId = e.pointerId; stick.setPointerCapture(e.pointerId); stickMove(e); });
       stick.addEventListener('pointermove', function(e){ if (e.pointerId === stickId) stickMove(e); });
-      function stickEnd(e){ if (e.pointerId === stickId){ stickId = null; joy.x = 0; joy.y = 0; knob.style.transform = 'translate(-50%,-50%)'; } }
+      function stickEnd(e){ if (e.pointerId === stickId){ stickId = null; joy.x = 0; joy.y = 0; stick.classList.remove('rev'); knob.style.transform = 'translate(-50%,-50%)'; } }
       stick.addEventListener('pointerup', stickEnd); stick.addEventListener('pointercancel', stickEnd);
       function bindHold(id, val){
         var el = document.getElementById(id);
@@ -2801,7 +2835,7 @@
         orbit: 'Arrastra para mirar · Pellizca para acercar · Dos dedos para desplazar',
         fly: 'Arrastra para mirar · Joystick para moverte · ▲▼ para subir y bajar · WASD en escritorio',
         cine: 'Paseo automático entre los rascacielos · Cambia de modo cuando quieras',
-        car: 'Joystick para manejar · Con otro dedo arrastra para mirar alrededor · ▲▼ para subir y bajar'
+        car: 'Joystick: arriba avanza · lados solo giran · bien abajo (zona REV) reversa · Con otro dedo arrastra para mirar · ▲▼ subir/bajar'
       };
       function setMode(next){
         mode = next;
@@ -2884,31 +2918,6 @@
         g.userData.thrMats.forEach(function(m){ m.color.setHex(paint.glow); });
         g.userData.underMat.color.setHex(paint.under);
       }
-      /* Rótulo flotante sobre el carro remoto: ANFITRIÓN / INVITADO */
-      function makeCarLabel(){
-        var c = document.createElement('canvas'); c.width = 256; c.height = 64;
-        var tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-        var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true,
-          depthWrite: false, fog: false }));
-        sp.scale.set(8.6, 2.15, 1); sp.position.set(0, 2.6, 0);
-        sp.userData.canvas = c; sp.userData.tex = tex;
-        return sp;
-      }
-      function setCarLabel(sp, text, cssColor){
-        var c = sp.userData.canvas, g = c.getContext('2d');
-        g.clearRect(0, 0, 256, 64);
-        g.fillStyle = 'rgba(5,8,16,0.62)';
-        g.beginPath();
-        if (g.roundRect) g.roundRect(28, 8, 200, 48, 24); else g.rect(28, 8, 200, 48);
-        g.fill();
-        g.strokeStyle = cssColor; g.lineWidth = 2.5; g.stroke();
-        g.fillStyle = cssColor; g.beginPath(); g.arc(56, 32, 7, 0, Math.PI * 2); g.fill();
-        g.fillStyle = '#ffffff'; g.font = '800 25px sans-serif';
-        g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.fillText(text, 140, 34);
-        sp.userData.tex.needsUpdate = true;
-      }
-
       var carPos = new THREE.Vector3(95, 40, 135);
       var carYaw = Math.atan2(95, 135); /* de frente al centro de la ciudad */
       var carSpeed = 0, carRoll = 0, carPitch = 0;
@@ -2921,18 +2930,17 @@
          Nace oculto y solo aparece cuando hay conexión y el otro está en
          modo CARRO. Su posición la manda la red, interpolada cada frame. */
       var remoteCarGroup = createCar(PAINT_PURPLE);
-      var remoteLabel = makeCarLabel();
-      setCarLabel(remoteLabel, 'INVITADO', '#c07bff');
-      remoteCarGroup.add(remoteLabel);
       remoteCarGroup.visible = false;
       scene.add(remoteCarGroup);
       var carFwd = new THREE.Vector3(), carBack = new THREE.Vector3(),
           carCamPos = new THREE.Vector3(), carLook = new THREE.Vector3();
       function updateCar(dt, t){
-        var turn = joy.x + (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+        var turn = joySteer() + (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
         turn = THREE.MathUtils.clamp(turn, -1, 1);
         carYaw -= turn * 1.5 * dt * (carSpeed < -1 ? -1 : 1);
-        var throttle = -joy.y + (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+        /* Acelerador desde el nuevo mapeo: lados = solo giro (0), reversa
+           solo bien abajo. Las teclas W/S siguen dando avance/reversa plenos. */
+        var throttle = joyForward() + (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
         throttle = THREE.MathUtils.clamp(throttle, -1, 1);
         carSpeed += (throttle * 52 - carSpeed) * Math.min(1, dt * 1.6);
         if (throttle === 0 && Math.abs(carSpeed) < 0.02) carSpeed = 0;
@@ -3147,11 +3155,9 @@
         if (mp.role === 'guest'){
           paintCar(carGroup, PAINT_PURPLE);
           paintCar(remoteCarGroup, PAINT_SILVER);
-          setCarLabel(remoteLabel, 'ANFITRIÓN', '#d7dbe3');
         } else {
           paintCar(carGroup, PAINT_SILVER);
           paintCar(remoteCarGroup, PAINT_PURPLE);
-          setCarLabel(remoteLabel, 'INVITADO', '#c07bff');
         }
       }
       function mpSend(obj){
@@ -3625,8 +3631,8 @@
             rightV.set(Math.cos(yaw), 0, -Math.sin(yaw));
             moveV.set(0, 0, 0);
             var sp = (keys.ShiftLeft || keys.ShiftRight) ? 74 : 32;
-            moveV.addScaledVector(fwd, -joy.y + (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0));
-            moveV.addScaledVector(rightV, joy.x + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0));
+            moveV.addScaledVector(fwd, joyForward() + (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0));
+            moveV.addScaledVector(rightV, joySteer() + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0));
             moveV.y += altMove + (keys.KeyE || keys.Space ? 1 : 0) - (keys.KeyQ ? 1 : 0);
             if (moveV.lengthSq() > 0){
               moveV.normalize().multiplyScalar(sp * dt);
@@ -3768,6 +3774,9 @@
       var anchor = { url: '', playing: false, currentTime: 0, updatedAt: 0, rev: 0 };
       var rev = 0;
       var pendingAnchor = null; /* ancla recibida antes de activar/cargar */
+      var guestRetry = 0;       /* reintentos de carga del video del anfitrión */
+      var guestNoticeShown = false; /* el panel ya se abrió solo una vez al llegar el video */
+      var localNoticeShown = false; /* el aviso 'local' ya abrió el panel una vez */
 
       function setStatus(m){ if (status) status.textContent = m; }
       function setState(m){ if (stateEl) stateEl.textContent = 'Estado: ' + m; }
@@ -3883,11 +3892,17 @@
         video.src = blobUrl;
         try{ video.load(); }catch(e){}
         if (mpInfo().connected){
-          setStatus('Archivo local cargado: se ve SOLO en tu teléfono, no se comparte con tu invitado. Para compartir la pantalla, carga una URL .mp4.');
+          /* Archivo local en sala: NO viaja por la conexión. Nada de fallo
+             silencioso: el panel queda ABIERTO con el aviso y a la invitada
+             le llega el aviso 'local' para que sepa por qué su pantalla
+             no muestra nada y qué pedir (una URL). */
+          setState('archivo local · no compartido');
+          setStatus('⚠ Ese video es un archivo de TU teléfono: se ve solo en tu pantalla. Tu invitada NO lo puede ver — los archivos no viajan por la sala. Para verlo juntos, consigue el link directo .mp4 del video y usa CARGAR URL.');
+          send({ a: 'local' });
         } else {
           setStatus('Archivo local cargado en la pantalla. Toca ACTIVAR PANTALLA para verlo con sonido.');
+          panel.hidden = true;
         }
-        panel.hidden = true;
         refreshUI();
       }
 
@@ -3895,14 +3910,47 @@
       window.__dtMp4OnMsg = function(d){
         if (!d || !d.a) return;
         if (d.a === 'state'){
-          if (isGuest() || !mpInfo().connected){ applyAnchor(d, false); }
+          if (d.url) localNoticeShown = false;
+          if (isGuest() || !mpInfo().connected){
+            /* Primera vez que llega el video y la invitada aún no activó:
+               se le abre el panel solo, una vez, para que vea el aviso de
+               tocar ACTIVAR PANTALLA en vez de una pantalla vacía sin
+               explicación. */
+            if (isGuest() && d.url && !activated && !guestNoticeShown && panel.hidden){
+              guestNoticeShown = true;
+              panel.hidden = false;
+            }
+            applyAnchor(d, false);
+          }
           /* si soy el anfitrión, ignoro estados ajenos: mando yo */
+        } else if (d.a === 'local'){
+          /* El anfitrión puso un archivo de su teléfono: no se comparte.
+             La invitada lo sabe al momento, con el porqué y la salida.
+             Si en su pantalla quedaba el video compartido anterior, se
+             retira: ya no es lo que el anfitrión está viendo y dejarlo
+             puesto sería mostrar algo que no corresponde. */
+          if (isGuest()){
+            if (currentUrl){
+              try{ video.pause(); }catch(e){}
+              try{ video.removeAttribute('src'); video.load(); }catch(e){}
+              currentUrl = '';
+              pendingAnchor = null;
+              anchor = { url: '', playing: false, currentTime: 0, updatedAt: 0, rev: anchor.rev };
+              showVideo(false);
+            }
+            setState('el anfitrión usa un archivo local · no compartido');
+            setStatus('El anfitrión cargó el video desde su teléfono: ese archivo NO viaja por la sala, por eso tu pantalla no muestra nada. Pídele que lo cargue con CARGAR URL (link directo .mp4) para verlo juntos.');
+            if (!localNoticeShown){ localNoticeShown = true; panel.hidden = false; }
+            refreshUI();
+          }
         } else if (d.a === 'ask'){
           if (canControl() && currentUrl && !isLocal) broadcast();
+          else if (canControl() && isLocal) send({ a: 'local' });
         }
       };
       window.__dtMp4OnConnect = function(){
         if (canControl() && currentUrl && !isLocal) broadcast();
+        else if (canControl() && isLocal) send({ a: 'local' });
         else if (isGuest()) send({ a: 'ask' });
       };
       /* Latido del anfitrión mientras reproduce + corrección de
@@ -3913,6 +3961,13 @@
         if (!hasVideo()) return;
         if (canControl() && mpInfo().connected && !isLocal && !video.paused && !video.ended) broadcast();
       }, 4000);
+      setInterval(function(){
+        /* Invitada sin video: re-pide el ancla cada pocos segundos.
+           Si el aviso inicial se perdió (llegó antes de que el canal
+           estuviera listo o entre un abrir y cerrar de panel), la
+           pantalla se recupera sola en vez de quedarse vacía. */
+        if (isGuest() && !hasVideo()) send({ a: 'ask' });
+      }, 5000);
       setInterval(function(){
         /* Corrección suave: si el invitado activado se aleja del
            ancla vigente más de 1.5 s, un solo seek lo devuelve */
@@ -3926,6 +3981,7 @@
 
       /* ---------- Eventos del <video> ---------- */
       video.addEventListener('loadedmetadata', function(){
+        guestRetry = 0;
         setState(video.paused ? 'pausado' : 'reproduciendo');
         if (pendingAnchor){
           var a = pendingAnchor; pendingAnchor = null;
@@ -3943,8 +3999,28 @@
       video.addEventListener('ended', function(){ setState('pausado'); refreshUI(); });
       video.addEventListener('error', function(){
         if (!hasVideo() && !video.src) return;
+        /* Invitada: si el video del anfitrión no cargó (red, CORS, servidor
+           lento), se reintenta solo hasta 2 veces antes de rendirse: nada
+           de pantalla vacía sin explicación ni sin segundo intento. */
+        if (isGuest() && anchor.url && currentUrl === anchor.url && guestRetry < 2){
+          guestRetry++;
+          setState('error de carga · reintentando');
+          setStatus('El video del anfitrión no cargó en tu teléfono. Reintentando solo (' + guestRetry + ' de 2)…');
+          panel.hidden = false;
+          setTimeout(function(){
+            if (isGuest() && anchor.url && currentUrl === anchor.url){
+              pendingAnchor = anchor;
+              try{ video.src = anchor.url; video.load(); }catch(e){ /* el siguiente error ya muestra el aviso final */ }
+            }
+          }, 1200);
+          return;
+        }
         setState('error de carga');
-        setStatus('No se pudo cargar ese MP4. Revisa que la URL sea directa, que el archivo exista y que su servidor permita CORS; si es un archivo de tu teléfono, usa ELEGIR ARCHIVO MP4.');
+        if (isGuest() && anchor.url){
+          setStatus('No se pudo cargar el video del anfitrión en tu teléfono tras reintentarlo. Suele ser el servidor del video (sin CORS o link caído): pídele que pruebe otra URL .mp4 directa. Toca ACTIVAR PANTALLA para intentar otra vez.');
+        } else {
+          setStatus('No se pudo cargar ese MP4. Revisa que la URL sea directa, que el archivo exista y que su servidor permita CORS; si es un archivo de tu teléfono, usa ELEGIR ARCHIVO MP4.');
+        }
         showVideo(false);
         panel.hidden = false;
       });
@@ -3956,11 +4032,29 @@
         try{ video.volume = 1; }catch(e){}
         activated = true;
         if (!hasVideo()){
-          setStatus('Pantalla activada. Ahora carga una URL .mp4 o un archivo local y se verá en la pantalla gigante.');
+          if (isGuest()){
+            /* Invitada sin video aún: pide el ancla de nuevo por si el
+               estado del anfitrión se perdió en el camino */
+            send({ a: 'ask' });
+            setStatus('Pantalla activada. Esperando el video del anfitrión: cuando él cargue una URL .mp4, entra solo en tu pantalla.');
+          } else {
+            setStatus('Pantalla activada. Ahora carga una URL .mp4 o un archivo local y se verá en la pantalla gigante.');
+          }
           refreshUI();
           return;
         }
         if (isGuest() && anchor.url){
+          /* Si la carga anterior quedó en error, ACTIVAR PANTALLA también
+             es el reintento: recarga la URL del anfitrión desde cero y el
+             ancla se aplica cuando el video esté listo */
+          if (video.error || video.networkState === 3){
+            guestRetry = 0;
+            loadUrl(anchor.url, true);
+            pendingAnchor = anchor;
+            setStatus('Recargando el video del anfitrión en tu pantalla…');
+            refreshUI();
+            return;
+          }
           applyAnchor(anchor, true);
         } else {
           var pr = video.play();
@@ -4006,7 +4100,12 @@
         if (mp) mp.hidden = true;
       }
       btn.addEventListener('click', function(){
-        if (panel.hidden){ showPanel(); refreshUI(); if (!hasVideo() && canControl()) setTimeout(function(){ urlInput.focus(); }, 60); }
+        if (panel.hidden){
+          showPanel(); refreshUI();
+          /* Invitada que abre el panel sin video: vuelve a pedir el ancla */
+          if (isGuest() && !hasVideo()) send({ a: 'ask' });
+          if (!hasVideo() && canControl()) setTimeout(function(){ urlInput.focus(); }, 60);
+        }
         else panel.hidden = true;
       });
       document.getElementById('mp4ClosePanel').addEventListener('click', function(){ panel.hidden = true; });
