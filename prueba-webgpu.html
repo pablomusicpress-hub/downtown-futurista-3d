@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>Prueba WebGPU real — three.js</title>
+<style>
+  :root{
+    --bg:#04060d;
+    --panel:rgba(7,11,20,.90);
+    --panel-border:rgba(255,184,77,.28);
+    --ink:#e9eef8;
+    --muted:#95a3bd;
+    --accent:#ffb84d;
+    --accent-ink:#1a1206;
+    --danger:#ff7a6b;
+    --ok:#7ee2a8;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:linear-gradient(180deg,#0a1327 0%,#060b18 45%,#04060d 100%);
+    color:var(--ink);font-family:var(--sans);overflow:hidden;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+  }
+  #gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  .panel{
+    position:fixed;left:10px;right:10px;z-index:5;
+    background:var(--panel);border:1px solid var(--panel-border);border-radius:14px;
+    padding:14px 16px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  }
+  @media(min-width:920px){.panel{width:880px;left:50%;right:auto;transform:translateX(-50%)}}
+  #hud{top:calc(env(safe-area-inset-top,0px) + 10px)}
+  #controls{bottom:calc(env(safe-area-inset-bottom,0px) + 10px)}
+  .fps-row{display:flex;flex-wrap:wrap;gap:8px 26px;align-items:flex-start}
+  .fps-big{display:flex;align-items:baseline;gap:8px;min-width:150px}
+  .fps-big .num{font-size:64px;line-height:.95;font-weight:800;color:var(--accent);font-variant-numeric:tabular-nums}
+  .fps-big .unit{color:var(--muted);font-size:17px;letter-spacing:.12em}
+  .statgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 18px;flex:1;min-width:230px}
+  .stat .k{display:block;color:var(--muted);font-size:11px;letter-spacing:.14em;text-transform:uppercase;margin-bottom:2px}
+  .stat .v{display:block;font-family:var(--mono);font-size:19px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stat .v.small{font-size:14px;white-space:normal;word-break:break-word;line-height:1.35}
+  hr.sep{border:none;border-top:1px solid rgba(255,255,255,.10);margin:12px 0}
+  #modeDesc{color:var(--accent);font-size:14.5px;line-height:1.5;margin:0}
+  #modeDesc b{color:#ffd9a0}
+  #errorBox{
+    display:none;margin-top:10px;border:1px solid rgba(255,122,107,.55);border-radius:10px;
+    background:rgba(60,14,10,.55);color:#ffc9c2;padding:10px 12px;
+    font-family:var(--mono);font-size:12.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;
+    max-height:150px;overflow:auto;-webkit-user-select:text;user-select:text;
+  }
+  #errorBox.show{display:block}
+  #errorBox.warn{border-color:rgba(255,184,77,.6);background:rgba(66,44,8,.5);color:#ffe1ae}
+  .modes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  button{
+    font-family:var(--sans);cursor:pointer;border-radius:10px;border:1px solid rgba(255,255,255,.16);
+    background:rgba(255,255,255,.05);color:var(--ink);min-height:52px;padding:8px 10px;font-size:15px;
+  }
+  button .sub{display:block;font-size:12px;color:var(--muted);margin-top:2px;line-height:1.3}
+  button.mode{font-weight:700;letter-spacing:.04em;font-size:17px}
+  button.mode.active{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  button.mode.active .sub{color:#5a3d10}
+  button:active{filter:brightness(1.2)}
+  button:disabled{opacity:.45;cursor:default}
+  .slider-row{display:flex;align-items:center;gap:12px;margin-top:14px;min-height:44px}
+  .slider-row label{color:var(--muted);font-size:14px;white-space:nowrap}
+  .slider-row output{font-family:var(--mono);font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  input[type="range"]{flex:1;accent-color:var(--accent);height:36px;min-width:90px}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  .actions button{font-size:16px;font-weight:600}
+  #copyBtn{background:rgba(255,184,77,.16);border-color:rgba(255,184,77,.45)}
+  .tiny{color:var(--muted);font-size:12px;margin-top:10px;line-height:1.45}
+  @media(max-width:560px){
+    .fps-big .num{font-size:52px}
+    .stat .v{font-size:16px}
+    .panel{padding:12px 13px}
+  }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="Escena 3D de prueba WebGPU"></canvas>
+
+<section class="panel" id="hud" aria-label="Métricas">
+  <div class="fps-row">
+    <div class="fps-big"><span class="num" id="fpsNow">–</span><span class="unit">FPS</span></div>
+    <div class="statgrid">
+      <div class="stat"><span class="k">Promedio</span><span class="v" id="fpsAvg">–</span></div>
+      <div class="stat"><span class="k">Ms / frame</span><span class="v" id="msFrame">–</span></div>
+      <div class="stat"><span class="k">Mínimo</span><span class="v" id="fpsMin">–</span></div>
+      <div class="stat"><span class="k">Tiempo</span><span class="v" id="elapsed">0 s</span></div>
+    </div>
+  </div>
+  <hr class="sep" />
+  <div class="statgrid" style="flex:none">
+    <div class="stat"><span class="k">Renderer</span><span class="v small" id="rendererName">iniciando…</span></div>
+    <div class="stat"><span class="k">Backend</span><span class="v small" id="backendName">—</span></div>
+    <div class="stat"><span class="k">DPR</span><span class="v small" id="dprInfo">—</span></div>
+    <div class="stat"><span class="k">Res. interna</span><span class="v small" id="resIn">—</span></div>
+    <div class="stat"><span class="k">Pantalla CSS</span><span class="v small" id="resCss">—</span></div>
+    <div class="stat"><span class="k">Draw calls · Tri</span><span class="v small" id="drawInfo">—</span></div>
+    <div class="stat" style="grid-column:1/-1"><span class="k">Adaptador WebGPU</span><span class="v small" id="adapterInfo">consultando navigator.gpu…</span></div>
+    <div class="stat" style="grid-column:1/-1"><span class="k">Pipeline Ultra</span><span class="v small" id="pipelineInfo">sin activar — toca WEBGPU ULTRA</span></div>
+  </div>
+  <hr class="sep" />
+  <p id="modeDesc">Cargando módulos ES de three@0.186.0 desde CDN…</p>
+  <div id="errorBox" role="alert"></div>
+</section>
+
+<section class="panel" id="controls" aria-label="Controles">
+  <div class="modes">
+    <button type="button" class="mode active" id="btnDirect">WEBGPU DIRECTO<span class="sub">sin upscale · escala fija del slider</span></button>
+    <button type="button" class="mode" id="btnUltra">WEBGPU ULTRA<span class="sub">TAAU · si no, FSR1 + sharpen · res. dinámica a 60 FPS</span></button>
+  </div>
+  <div class="slider-row">
+    <label for="scaleRange">Escala de render</label>
+    <input type="range" id="scaleRange" min="0.5" max="1" step="0.05" value="1" />
+    <output id="scaleVal">1.00×</output>
+  </div>
+  <div class="actions">
+    <button type="button" id="copyBtn">Copiar resultado</button>
+    <button type="button" id="resetBtn">Reiniciar métricas</button>
+  </div>
+  <p class="tiny">Prueba WebGPU <b>real</b>: WebGPURenderer de three.js 0.186.0 vía módulos ES + importmap (CDN). La misma calle nocturna de la prueba anterior, para comparar FPS en igualdad de carga. Si WebGPU o un nodo falla, el error exacto queda escrito arriba — nunca pantalla negra.</p>
+</section>
+
+<noscript><div style="position:fixed;inset:auto 10px 10px 10px;z-index:9;background:#3c0e0a;color:#ffc9c2;padding:14px;border-radius:10px;font-family:monospace">Esta prueba necesita JavaScript y módulos ES.</div></noscript>
+
+<script>
+  // Script clásico (sin módulos): red de seguridad visible.
+  // Registra errores exactos y vigila que el módulo ES arranque; si el CDN o
+  // los módulos ES no cargan en este visor, lo dice en pantalla en vez de negro.
+  window.__wgpuRunning = false;
+  window.__wgpuFatal = false;
+  function __showBox(msg, warn){
+    var box = document.getElementById('errorBox');
+    if(!box) return;
+    box.textContent = msg;
+    box.classList.add('show');
+    if(warn) box.classList.add('warn'); else box.classList.remove('warn');
+  }
+  window.__showBox = __showBox;
+  window.addEventListener('error', function(e){
+    var m = (e && e.message) ? e.message : String(e);
+    var src = (e && e.filename) ? ('\nArchivo: ' + e.filename + (e.lineno ? ':' + e.lineno : '')) : '';
+    __showBox('Error JS: ' + m + src, false);
+  }, true);
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e && e.reason;
+    __showBox('Promesa rechazada: ' + ((r && r.message) ? r.message : String(r)), false);
+  });
+  setTimeout(function(){
+    if(!window.__wgpuRunning && !window.__wgpuFatal){
+      __showBox('El módulo ES no arrancó en 15 s. Causas típicas: sin red para el CDN (cdn.jsdelivr.net), visor sin soporte de módulos ES/importmap, o WebGPU no disponible en este contexto. Abre este mismo HTML en Safari para la prueba válida.', true);
+      var d = document.getElementById('modeDesc');
+      if(d) d.innerHTML = 'Modo <b>—</b> — el renderer WebGPU no llegó a iniciar en este visor (ver aviso). La prueba válida corre abriendo el HTML en Safari.';
+    }
+  }, 15000);
+</script>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
+    "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
+    "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three/webgpu';
+import { pass, mrt, output, velocity } from 'three/tsl';
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  fpsNow: $('fpsNow'), fpsAvg: $('fpsAvg'), fpsMin: $('fpsMin'), msFrame: $('msFrame'),
+  elapsed: $('elapsed'), rendererName: $('rendererName'), backendName: $('backendName'),
+  dprInfo: $('dprInfo'), resIn: $('resIn'), resCss: $('resCss'), drawInfo: $('drawInfo'),
+  adapterInfo: $('adapterInfo'), pipelineInfo: $('pipelineInfo'), modeDesc: $('modeDesc'),
+  errorBox: $('errorBox'), scaleRange: $('scaleRange'), scaleVal: $('scaleVal'),
+  btnDirect: $('btnDirect'), btnUltra: $('btnUltra'), copyBtn: $('copyBtn'), resetBtn: $('resetBtn'),
+  canvas: $('gl')
+};
+
+function showError(title, err, warn){
+  const msg = (err && err.message) ? err.message : String(err);
+  const stack = (err && err.stack) ? ('\n' + String(err.stack).split('\n').slice(0,3).join('\n')) : '';
+  window.__showBox(title + ': ' + msg + stack, !!warn);
+  if(!warn) window.__wgpuFatal = true;
+}
+function setDesc(html){ els.modeDesc.innerHTML = html; }
+
+const DPR_CAP = 2;
+let renderer = null, scene = null, camera = null;
+let backendLabel = '—', adapterLabel = '—', rendererLabel = 'WebGPURenderer · three 0.186.0';
+let mode = 'direct'; // 'direct' | 'ultra'
+let userScale = 1.0;
+let ultraScale = 1.0;
+let ultraKind = null; // 'TAAU' | 'FSR1' | 'BILINEAR'
+let ultraNote = '';
+let pipeline = null, taauPass = null, fsrPass = null;
+let buildingUltra = false;
+
+// ---------- métricas ----------
+let mStart = performance.now(), mFrames = 0, mLast = performance.now();
+let emaFps = 0, winStart = performance.now(), winFrames = 0, minWinFps = Infinity, lastHud = 0;
+let lastCalls = '—', lastTris = '—';
+function resetMetrics(){
+  mStart = performance.now(); mFrames = 0; mLast = performance.now();
+  emaFps = 0; winStart = performance.now(); winFrames = 0; minWinFps = Infinity;
+  els.fpsAvg.textContent = '–'; els.fpsMin.textContent = '–'; els.msFrame.textContent = '–';
+}
+
+// ---------- escena: calle nocturna (carga comparable a la Prueba Ultra) ----------
+const SEG_LEN = 40, SEG_COUNT = 5, TOTAL_LEN = SEG_LEN * SEG_COUNT;
+const segments = [];
+let car = null, lampLights = [], traveled = 0;
+const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const SPEED = reducedMotion ? 5 : 13;
+
+function makeRoadTexture(){
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#12151d'; g.fillRect(0,0,256,256);
+  for(let i=0;i<900;i++){ g.fillStyle = 'rgba(255,255,255,'+(Math.random()*0.05)+')'; g.fillRect(Math.random()*256, Math.random()*256, 1.5, 1.5); }
+  g.fillStyle = 'rgba(230,235,245,0.5)'; g.fillRect(6,0,3,256); g.fillRect(247,0,3,256);
+  g.fillStyle = 'rgba(255,196,64,0.85)'; g.fillRect(124,10,8,110);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1,4);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+function makeGlowTexture(){
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64,64,2,64,64,64);
+  gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(0.35,'rgba(255,255,255,0.35)'); gr.addColorStop(1,'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0,0,128,128);
+  return new THREE.CanvasTexture(c);
+}
+let seed = 7;
+function rnd(){ seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+
+function buildScene(){
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x04060d);
+  scene.fog = new THREE.Fog(0x050914, 20, 160);
+
+  camera = new THREE.PerspectiveCamera(62, innerWidth/innerHeight, 0.1, 300);
+  camera.position.set(0, 3.1, 6);
+
+  scene.add(new THREE.HemisphereLight(0x33456e, 0x05070c, 0.9));
+  const moon = new THREE.DirectionalLight(0x8fb4ff, 0.7);
+  moon.position.set(-18, 40, -30); scene.add(moon);
+  for(let i=0;i<3;i++){
+    const p = new THREE.PointLight(0xffa64d, 900, 42, 2);
+    scene.add(p); lampLights.push(p);
+  }
+
+  const roadTex = makeRoadTexture();
+  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.95, metalness: 0 });
+  const roadGeo = new THREE.PlaneGeometry(14, SEG_LEN);
+  const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x1a2029, roughness: 1 });
+  const walkGeo = new THREE.PlaneGeometry(5, SEG_LEN);
+  const bMatA = new THREE.MeshStandardMaterial({ color: 0x0d1526, roughness: 0.9 });
+  const bMatB = new THREE.MeshStandardMaterial({ color: 0x101a30, roughness: 0.85 });
+  const bMatC = new THREE.MeshStandardMaterial({ color: 0x0a101d, roughness: 0.95 });
+  const bMats = [bMatA, bMatB, bMatC];
+  const winWarm = new THREE.MeshBasicMaterial({ color: 0xffb84d });
+  const winWarm2 = new THREE.MeshBasicMaterial({ color: 0xffd27a });
+  const winBlue = new THREE.MeshBasicMaterial({ color: 0x86b8ff });
+  const winDim = new THREE.MeshBasicMaterial({ color: 0x1c2740 });
+  const winGeo = new THREE.PlaneGeometry(0.95, 1.25);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3242, roughness: 0.5, metalness: 0.6 });
+  const poleGeo = new THREE.CylinderGeometry(0.06, 0.09, 4.6, 6);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+  const headGeo = new THREE.BoxGeometry(0.7, 0.14, 0.3);
+  const glowTex = makeGlowTexture();
+  const poolMat = new THREE.MeshBasicMaterial({ color: 0xff9a3d, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false });
+  const poolGeo = new THREE.CircleGeometry(4.6, 20);
+
+  for(let s=0; s<SEG_COUNT; s++){
+    const grp = new THREE.Group();
+    const road = new THREE.Mesh(roadGeo, roadMat);
+    road.rotation.x = -Math.PI/2; grp.add(road);
+    for(const side of [-1,1]){
+      const walk = new THREE.Mesh(walkGeo, sidewalkMat);
+      walk.rotation.x = -Math.PI/2; walk.position.set(side*9.5, 0.01, 0); grp.add(walk);
+      for(let b=0;b<2;b++){
+        const h = 13 + rnd()*17, w = 8 + rnd()*3, d = 11 + rnd()*4;
+        const bz = -SEG_LEN/2 + 10 + b*20 + (rnd()*4-2);
+        const building = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bMats[Math.floor(rnd()*3)]);
+        building.position.set(side*(13.5 + w/2 - 1), h/2, bz);
+        grp.add(building);
+        const faceX = side*(13.5 - 1) - side*0.02;
+        for(let cx=0;cx<3;cx++){
+          for(let ry=0;ry<4;ry++){
+            const r = rnd();
+            if(r < 0.38) continue;
+            const mat = r < 0.62 ? winWarm : (r < 0.78 ? winWarm2 : (r < 0.9 ? winBlue : winDim));
+            const win = new THREE.Mesh(winGeo, mat);
+            win.position.set(faceX, 2.2 + ry*(h-4)/4, bz - d/2 + 1.8 + cx*(d-3.6)/2);
+            win.rotation.y = side < 0 ? Math.PI/2 : -Math.PI/2;
+            grp.add(win);
+          }
+        }
+      }
+      // farola alterna por segmento
+      if((s % 2 === 0) === (side < 0)){
+        const pole = new THREE.Mesh(poleGeo, poleMat);
+        pole.position.set(side*7.6, 2.3, 0); grp.add(pole);
+        const head = new THREE.Mesh(headGeo, headMat);
+        head.position.set(side*6.9, 4.62, 0); grp.add(head);
+        const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffb066, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+        spr.scale.set(6.5, 6.5, 1); spr.position.set(side*6.9, 4.6, 0); grp.add(spr);
+        const pool = new THREE.Mesh(poolGeo, poolMat);
+        pool.rotation.x = -Math.PI/2; pool.position.set(side*6.4, 0.03, 0); grp.add(pool);
+        grp.userData['lampX' + (side<0?'L':'R')] = side*6.9;
+      }
+    }
+    grp.position.z = 10 - s*SEG_LEN - SEG_LEN/2;
+    grp.userData.isSeg = true;
+    scene.add(grp); segments.push(grp);
+  }
+
+  // coche delante, como en la captura anterior
+  car = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 4.1), new THREE.MeshStandardMaterial({ color: 0xb9c2cf, roughness: 0.35, metalness: 0.7 }));
+  body.position.y = 0.55; car.add(body);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.5, 2.0), new THREE.MeshStandardMaterial({ color: 0x141c2a, roughness: 0.2, metalness: 0.4 }));
+  cabin.position.set(0, 1.05, -0.2); car.add(cabin);
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+  for(const tx of [-0.62, 0.62]){
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.06), tailMat);
+    tail.position.set(tx, 0.62, 2.06); car.add(tail);
+  }
+  car.position.set(0.8, 0, -15);
+  scene.add(car);
+}
+
+// ---------- pipeline ULTRA: TAAU -> FSR1+sharpen -> bilinear, con error exacto ----------
+async function buildUltra(){
+  if(pipeline || buildingUltra) return;
+  buildingUltra = true;
+  els.pipelineInfo.textContent = 'construyendo RenderPipeline…';
+  try{
+    pipeline = new THREE.RenderPipeline(renderer);
+  }catch(e){
+    showError('RenderPipeline no disponible', e);
+    els.pipelineInfo.textContent = 'RenderPipeline falló: ' + e.message;
+    buildingUltra = false; return;
+  }
+  // Intento 1: TAAU + sharpen (ruta oficial webgpu_upscaling_taau)
+  try{
+    const taauMod = await import('three/addons/tsl/display/TAAUNode.js');
+    const sharpMod = await import('three/addons/tsl/display/SharpenNode.js');
+    if(typeof taauMod.taau !== 'function') throw new Error('TAAUNode.js cargó pero no exporta taau()');
+    taauPass = pass(scene, camera);
+    taauPass.setMRT(mrt({ output: output, velocity: velocity }));
+    taauPass.setResolutionScale(ultraScale);
+    const colorNode = taauPass.getTextureNode('output');
+    const depthNode = taauPass.getTextureNode('depth');
+    const velNode = taauPass.getTextureNode('velocity');
+    const taauNode = taauMod.taau(colorNode, depthNode, velNode, camera);
+    let finalNode = taauNode;
+    if(typeof sharpMod.sharpen === 'function'){
+      finalNode = sharpMod.sharpen(taauNode.getTextureNode(), 0.25);
+      ultraKind = 'TAAU + sharpen';
+    } else {
+      ultraKind = 'TAAU (sin sharpen)';
+    }
+    pipeline.outputNode = finalNode;
+    pipeline.needsUpdate = true;
+    ultraNote = '';
+    els.pipelineInfo.textContent = ultraKind + ' activo · MRT output+velocity · escala interna dinámica';
+    return;
+  }catch(e1){
+    ultraNote = 'TAAU falló: ' + ((e1 && e1.message) ? e1.message : String(e1));
+    // Intento 2: FSR1 + sharpen (ruta oficial webgpu_upscaling_fsr1)
+    try{
+      const fsrMod = await import('three/addons/tsl/display/FSR1Node.js');
+      const sharpMod2 = await import('three/addons/tsl/display/SharpenNode.js').catch(() => null);
+      if(typeof fsrMod.fsr1 !== 'function') throw new Error('FSR1Node.js cargó pero no exporta fsr1()');
+      fsrPass = pass(scene, camera);
+      fsrPass.setResolutionScale(ultraScale);
+      const fsrNode = fsrMod.fsr1(fsrPass);
+      let finalNode = fsrNode;
+      ultraKind = 'FSR1';
+      if(sharpMod2 && typeof sharpMod2.sharpen === 'function'){
+        try{ finalNode = sharpMod2.sharpen(fsrNode.getTextureNode(), 0.3); ultraKind = 'FSR1 + sharpen'; }catch(_e){ /* FSR1 solo */ }
+      }
+      pipeline.outputNode = finalNode;
+      pipeline.needsUpdate = true;
+      els.pipelineInfo.textContent = ultraKind + ' activo (fallback de TAAU)';
+      window.__showBox(ultraNote + '\nSe activó el plan B: ' + ultraKind + '.', true);
+      return;
+    }catch(e2){
+      ultraNote += ' · FSR1 falló: ' + ((e2 && e2.message) ? e2.message : String(e2));
+      // Intento 3: bilinear a escala reducida (sigue siendo WebGPURenderer + RenderPipeline)
+      try{
+        fsrPass = pass(scene, camera);
+        fsrPass.setResolutionScale(ultraScale);
+        pipeline.outputNode = fsrPass;
+        pipeline.needsUpdate = true;
+        ultraKind = 'Bilinear (sin TAAU ni FSR1)';
+        els.pipelineInfo.textContent = ultraKind + ' · upscale del propio pass';
+        window.__showBox(ultraNote + '\nSe activó upscale bilinear dentro de WebGPU.', true);
+        return;
+      }catch(e3){
+        showError('ULTRA sin pipeline utilizable', e3);
+        els.pipelineInfo.textContent = 'falló todo: ' + ultraNote;
+      }
+    }
+  } finally { buildingUltra = false; }
+}
+
+function applyDirectScale(){
+  if(!renderer) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+  renderer.setPixelRatio(dpr * userScale);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+function applyUltraScale(){
+  if(taauPass) taauPass.setResolutionScale(ultraScale);
+  if(fsrPass) fsrPass.setResolutionScale(ultraScale);
+  els.scaleVal.textContent = userScale.toFixed(2) + '× → ' + ultraScale.toFixed(2) + '×';
+}
+
+function updateDesc(){
+  if(mode === 'direct'){
+    setDesc('Modo <b>WEBGPU DIRECTO</b> — WebGPURenderer sin upscale ni post: MSAA + escala fija del slider (' + userScale.toFixed(2) + '×). Backend: ' + backendLabel + '.');
+  } else {
+    setDesc('Modo <b>WEBGPU ULTRA</b> — RenderPipeline con <b>' + (ultraKind || '…') + '</b> y resolución dinámica buscando 60 FPS (techo del slider ' + userScale.toFixed(2) + '×, ahora ' + ultraScale.toFixed(2) + '×). Backend: ' + backendLabel + '.');
+  }
+}
+
+async function setMode(next){
+  if(next === mode && next === 'direct') { updateDesc(); return; }
+  if(next === 'ultra'){
+    mode = 'ultra';
+    els.btnUltra.classList.add('active'); els.btnDirect.classList.remove('active');
+    ultraScale = userScale;
+    await buildUltra();
+    if(!pipeline){ mode = 'direct'; els.btnDirect.classList.add('active'); els.btnUltra.classList.remove('active'); applyDirectScale(); }
+    resetMetrics(); updateDesc();
+  } else {
+    mode = 'direct';
+    els.btnDirect.classList.add('active'); els.btnUltra.classList.remove('active');
+    applyDirectScale(); resetMetrics(); updateDesc();
+  }
+}
+
+// ---------- loop ----------
+let lastDynCheck = 0;
+function tick(){
+  const now = performance.now();
+  const dtms = now - mLast; mLast = now;
+  const dt = Math.min(dtms / 1000, 0.1);
+  mFrames++; winFrames++;
+  if(dtms > 0){ const f = 1000 / dtms; emaFps = emaFps ? (emaFps * 0.92 + f * 0.08) : f; }
+
+  // mundo: avance continuo
+  traveled += SPEED * dt;
+  for(const seg of segments){
+    seg.position.z += SPEED * dt;
+    if(seg.position.z - SEG_LEN/2 > 14) seg.position.z -= TOTAL_LEN;
+  }
+  const t = now / 1000;
+  if(car){
+    car.position.x = 0.8 + Math.sin(t * 0.23) * 0.7;
+    car.position.y = Math.sin(t * 7) * 0.02;
+    car.position.z = -15 + Math.sin(t * 0.4) * 0.6;
+  }
+  camera.position.x = Math.sin(t * 0.4) * 0.35;
+  camera.position.y = 3.1 + Math.sin(t * 0.9) * 0.05;
+  camera.lookAt(camera.position.x * 0.5, 2.7, -20);
+
+  // luces de farola: seguir las 3 farolas más cercanas por delante
+  let li = 0;
+  for(const seg of segments){
+    if(li >= lampLights.length) break;
+    const lx = seg.userData.lampXL !== undefined ? seg.userData.lampXL : seg.userData.lampXR;
+    if(lx === undefined) continue;
+    const lz = seg.position.z;
+    if(lz < 4 && lz > -80){ lampLights[li].position.set(lx, 4.4, lz); li++; }
+  }
+
+  // render
+  try{
+    if(mode === 'ultra' && pipeline){ pipeline.render(); }
+    else { renderer.render(scene, camera); }
+    if(renderer.info && renderer.info.render){
+      lastCalls = renderer.info.render.calls;
+      lastTris = renderer.info.render.triangles;
+    }
+  }catch(e){
+    showError('Error durante el render', e);
+    renderer.setAnimationLoop(null);
+    return;
+  }
+
+  // resolución dinámica ULTRA: objetivo 60 FPS
+  if(mode === 'ultra' && now - lastDynCheck > 500){
+    lastDynCheck = now;
+    const secs = (now - mStart) / 1000;
+    if(secs > 2 && emaFps > 0){
+      let ns = ultraScale;
+      if(emaFps < 55) ns = Math.max(0.5, ultraScale - 0.05);
+      else if(emaFps > 58.5) ns = Math.min(userScale, ultraScale + 0.025);
+      if(ns !== ultraScale){ ultraScale = ns; applyUltraScale(); updateDesc(); }
+    }
+  }
+
+  // HUD cada ~200 ms
+  if(now - lastHud > 200){
+    lastHud = now;
+    const secs = Math.max((now - mStart) / 1000, 0.001);
+    const avg = mFrames / secs;
+    els.fpsNow.textContent = emaFps ? Math.round(emaFps) : '–';
+    els.fpsAvg.textContent = Math.round(avg);
+    els.msFrame.textContent = (1000 / Math.max(avg, 0.01)).toFixed(1);
+    els.elapsed.textContent = Math.floor(secs) + ' s';
+    if(now - winStart >= 500){
+      const wf = winFrames / ((now - winStart) / 1000);
+      if(secs > 3 && wf < minWinFps) minWinFps = wf;
+      winStart = now; winFrames = 0;
+    }
+    els.fpsMin.textContent = (minWinFps === Infinity) ? '–' : Math.round(minWinFps);
+    const dprDev = window.devicePixelRatio || 1;
+    els.dprInfo.textContent = dprDev + ' (tope ' + DPR_CAP + ')';
+    els.resCss.textContent = window.innerWidth + '×' + window.innerHeight;
+    const db = renderer.getDrawingBufferSize(new THREE.Vector2());
+    if(mode === 'ultra'){
+      els.resIn.textContent = Math.round(db.x * ultraScale) + '×' + Math.round(db.y * ultraScale) + ' → ' + db.x + '×' + db.y;
+    } else {
+      els.resIn.textContent = db.x + '×' + db.y;
+    }
+    els.drawInfo.textContent = lastCalls + ' · ' + (typeof lastTris === 'number' ? Math.round(lastTris/100)/10 + 'k tri' : lastTris);
+    if(mode === 'direct') els.scaleVal.textContent = userScale.toFixed(2) + '×';
+  }
+}
+
+// ---------- init ----------
+async function init(){
+  els.rendererName.textContent = rendererLabel;
+  setDesc('Módulos cargados. Comprobando <b>navigator.gpu</b>…');
+
+  if(!('gpu' in navigator) || !navigator.gpu){
+    els.adapterInfo.textContent = 'navigator.gpu no existe en este navegador/contexto';
+    els.backendName.textContent = 'sin WebGPU';
+    showError('WebGPU no disponible', new Error('navigator.gpu es undefined. Este contexto no expone WebGPU (visor sin soporte o Safari sin WebGPU activado). No se sustituye por WebGL: la prueba real exige abrir el HTML en Safari con WebGPU.'));
+    setDesc('Modo <b>—</b> — <b>WebGPU no disponible</b> en este contexto. Ver el error exacto arriba.');
+    return;
+  }
+  try{
+    const adapter = await navigator.gpu.requestAdapter();
+    if(!adapter){
+      els.adapterInfo.textContent = 'requestAdapter() devolvió null';
+      showError('Sin adaptador WebGPU', new Error('navigator.gpu.requestAdapter() devolvió null: no hay GPU/adaptador WebGPU disponible para este contexto.'));
+      setDesc('Modo <b>—</b> — sin adaptador WebGPU. Ver el error exacto arriba.');
+      return;
+    }
+    const info = adapter.info || {};
+    const parts = [];
+    if(info.vendor) parts.push(info.vendor);
+    if(info.architecture) parts.push(info.architecture);
+    if(info.device) parts.push(info.device);
+    if(info.description) parts.push(info.description);
+    let featCount = '—';
+    try{ featCount = adapter.features ? adapter.features.size : '—'; }catch(_e){}
+    adapterLabel = (parts.length ? parts.join(' · ') : 'adaptador presente (Safari no expone vendor/arquitectura)') + ' · features: ' + featCount;
+    els.adapterInfo.textContent = adapterLabel;
+  }catch(e){
+    showError('requestAdapter() falló', e);
+    return;
+  }
+
+  buildScene();
+  try{
+    renderer = new THREE.WebGPURenderer({ canvas: els.canvas, antialias: true, forceWebGL: false });
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    applyDirectScale();
+    await renderer.init();
+  }catch(e){
+    showError('WebGPURenderer.init() falló', e);
+    els.backendName.textContent = 'init falló';
+    setDesc('Modo <b>—</b> — WebGPURenderer no pudo inicializar. Ver el error exacto arriba.');
+    return;
+  }
+
+  const b = renderer.backend || {};
+  if(b.isWebGPUBackend) backendLabel = 'WebGPU';
+  else if(b.isWebGLBackend) backendLabel = 'WebGL (fallback interno de WebGPURenderer)';
+  else backendLabel = 'desconocido';
+  els.backendName.textContent = backendLabel;
+  if(backendLabel !== 'WebGPU'){
+    window.__showBox('Aviso honesto: WebGPURenderer inició con backend "' + backendLabel + '", no WebGPU puro. Los FPS de esta corrida NO son de WebGPU real.', true);
+  }
+  window.__wgpuRunning = true;
+  resetMetrics();
+  updateDesc();
+  renderer.setAnimationLoop(tick);
+}
+
+// ---------- UI ----------
+els.btnDirect.addEventListener('click', () => setMode('direct'));
+els.btnUltra.addEventListener('click', () => setMode('ultra'));
+els.resetBtn.addEventListener('click', () => { resetMetrics(); });
+els.scaleRange.addEventListener('input', () => {
+  userScale = parseFloat(els.scaleRange.value);
+  if(mode === 'direct'){ applyDirectScale(); els.scaleVal.textContent = userScale.toFixed(2) + '×'; }
+  else { if(ultraScale > userScale) ultraScale = userScale; applyUltraScale(); }
+  updateDesc();
+});
+els.copyBtn.addEventListener('click', async () => {
+  const secs = Math.max((performance.now() - mStart) / 1000, 0.001);
+  const avg = Math.round(mFrames / secs);
+  const db = renderer ? renderer.getDrawingBufferSize(new THREE.Vector2()) : { x: '—', y: '—' };
+  const lines = [
+    'PRUEBA WEBGPU REAL — three 0.186.0 · WebGPURenderer (módulos ES + importmap)',
+    'Modo: ' + (mode === 'ultra' ? 'WEBGPU ULTRA · ' + (ultraKind || '—') : 'WEBGPU DIRECTO (sin upscale)'),
+    'Backend activo: ' + backendLabel,
+    'Adaptador: ' + adapterLabel,
+    'FPS actual: ' + (emaFps ? Math.round(emaFps) : '—') + ' · Promedio: ' + avg + ' · Mínimo: ' + (minWinFps === Infinity ? '—' : Math.round(minWinFps)),
+    'Ms/frame (prom): ' + (1000 / Math.max(avg, 0.01)).toFixed(1) + ' · Tiempo: ' + Math.floor(secs) + ' s',
+    'DPR: ' + (window.devicePixelRatio || 1) + ' (tope ' + DPR_CAP + ') · Escala: ' + (mode === 'ultra' ? userScale.toFixed(2) + '× → ' + ultraScale.toFixed(2) + '×' : userScale.toFixed(2) + '×'),
+    'Res. interna (buffer): ' + db.x + '×' + db.y + ' · Pantalla CSS: ' + window.innerWidth + '×' + window.innerHeight,
+    'Draw calls: ' + lastCalls + ' · Triángulos: ' + lastTris,
+    ultraNote ? 'Nota pipeline: ' + ultraNote : 'Nota pipeline: sin errores',
+    'User agent: ' + navigator.userAgent,
+    'Fecha: ' + new Date().toISOString()
+  ];
+  const text = lines.join('\n');
+  let ok = false;
+  try{ await navigator.clipboard.writeText(text); ok = true; }
+  catch(_e){
+    try{
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      ok = document.execCommand('copy'); ta.remove();
+    }catch(_e2){ ok = false; }
+  }
+  const old = els.copyBtn.textContent;
+  els.copyBtn.textContent = ok ? 'Copiado ✓' : 'No se pudo copiar';
+  setTimeout(() => { els.copyBtn.textContent = old; }, 1600);
+});
+window.addEventListener('resize', () => {
+  if(!renderer || !camera) return;
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  if(mode === 'direct') applyDirectScale(); else renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+init().catch((e) => showError('Init WebGPU falló', e));
+</script>
+</body>
+</html>
