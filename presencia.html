@@ -297,9 +297,9 @@
       <p id="mpStatus">Modo solitario. Crea una sala o únete con el código de un anfitrión.</p>
       <div id="mpHostBox" hidden>
         <div class="mp-code" id="mpCode">------</div>
-        <p class="mp-note">Pásale el código a tu invitado: abre este mismo juego, toca MULTIJUGADOR y lo escribe. Tú manejas el <b>plateado</b>; tu invitado entra con el mismo carro, <b style="color:#c99aff">morado</b>. Ambos comparten esta misma ciudad.</p>
+        <p class="mp-note">Mándale el <b>link de la sala</b> con COPIAR LINK: al abrirlo entra solo, sin escribir nada. Tú manejas el <b>plateado</b>; tu invitado entra con el mismo carro, <b style="color:#c99aff">morado</b>. Ambos comparten esta misma ciudad.</p>
         <div class="mp-row">
-          <button id="mpCopy" class="chip" type="button">COPIAR CÓDIGO</button>
+          <button id="mpCopy" class="chip" type="button">COPIAR LINK</button>
           <button class="chip mp-leave" type="button">CERRAR SALA</button>
         </div>
       </div>
@@ -3143,7 +3143,7 @@
       var GUEST_SPAWN = new THREE.Vector3(112, 42, 152);
       var mp = {
         peer: null, conn: null, role: 'solo', code: '', connected: false,
-        sendAcc: 0, joinTimer: null, retried: false
+        sendAcc: 0, joinTimer: null, retried: false, joinRetries: 0, peerWaitTimer: null
       };
       var remote = {
         has: false, inCar: false,
@@ -3172,6 +3172,27 @@
       function mpShowPanel(show){ mpPanel.hidden = !show; }
       function mpStatusHtml(html){ mpStatus.innerHTML = html; }
       function mpPeerAvailable(){ return typeof window.Peer !== 'undefined'; }
+      function mpRoomLink(code){
+        var base = window.location.href.split('#')[0];
+        return base + '#sala=' + (code || mp.code);
+      }
+      function mpWhenPeerReady(fn){
+        if (mpPeerAvailable()){ fn(); return; }
+        mpShowPanel(true);
+        mpStatusHtml('Cargando la conexión… un momento.');
+        mpSetBadge('waiting', '2P · CARGANDO CONEXIÓN…');
+        var tries = 0;
+        clearTimeout(mp.peerWaitTimer);
+        (function waitPeer(){
+          if (mpPeerAvailable()){ fn(); return; }
+          if (++tries > 40){
+            mpStatusHtml('<b style="color:#ff8fa3">Multijugador no disponible:</b> no se pudo cargar la librería de conexión. El modo solitario sigue funcionando; revisa tu internet y recarga.');
+            mpSetBadge('error', '2P · SIN CONEXIÓN');
+            return;
+          }
+          mp.peerWaitTimer = setTimeout(waitPeer, 500);
+        })();
+      }
       function mpGenCode(){
         var chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', out = '';
         for (var i = 0; i < 6; i++) out += chars[(Math.random() * chars.length) | 0];
@@ -3262,6 +3283,7 @@
       }
       function mpOnConnected(){
         mp.connected = true;
+        mp.joinRetries = 0;
         clearTimeout(mp.joinTimer);
         if (mp.role === 'host'){
           mpSend({ t: 'hello', seed: citySeed });
@@ -3343,6 +3365,15 @@
           mpStartHostPeer();
           return;
         }
+        if (type === 'peer-unavailable' && mp.role === 'guest' && mp.joinRetries < 6){
+          var retryCode = mp.code;
+          mp.joinRetries++;
+          clearTimeout(mp.joinTimer);
+          mpStatusHtml('Buscando la sala <b>' + retryCode + '</b>… reintentando (' + mp.joinRetries + '/6).');
+          mpSetBadge('waiting', '2P · CONECTANDO…');
+          setTimeout(function(){ if (mp.role === 'guest' && !mp.connected) mpJoinRoomNow(retryCode); }, 2000);
+          return;
+        }
         if (type === 'peer-unavailable') mpFail('no se encontró una sala con ese código. Revisa que el anfitrión la haya creado y que el código esté bien escrito.');
         else if (type === 'browser-incompatible') mpFail('este navegador no soporta la conexión entre jugadores (WebRTC).');
         else if (type === 'network' || type === 'server-error') mpFail('no se pudo contactar el servicio de salas. Revisa tu internet e inténtalo de nuevo.');
@@ -3353,7 +3384,7 @@
         presWirePeer(mp.peer);
         mp.peer.on('open', function(){
           mpMarkLink();
-          mpStatusHtml('Sala creada. Tu código es <b>' + mp.code + '</b> — esperando a tu invitado… Tú ya vas en el <b>plateado</b>.');
+          mpStatusHtml('Sala creada. Toca <b>COPIAR LINK</b> y mándaselo a tu invitado: al abrirlo entra solo. Esperando… Tú ya vas en el <b>plateado</b>.');
           mpSetBadge('waiting', '2P · SALA ' + mp.code + ' · ESPERANDO');
         });
         mp.peer.on('connection', function(conn){
@@ -3374,12 +3405,8 @@
           if (mp.peer && !mp.peer.destroyed){ try{ mp.peer.reconnect(); }catch(e){ /* el estado ya se muestra */ } }
         });
       }
-      function mpCreateRoom(){
-        if (!mpPeerAvailable()){
-          mpShowPanel(true);
-          mpStatusHtml('<b style="color:#ff8fa3">Multijugador no disponible:</b> no se pudo cargar la librería de conexión. El modo solitario sigue funcionando; revisa tu internet y recarga.');
-          return;
-        }
+      function mpCreateRoom(){ mpWhenPeerReady(mpCreateRoomNow); }
+      function mpCreateRoomNow(){
         mpTeardown(false);
         mp.role = 'host';
         mp.code = mpGenCode();
@@ -3400,11 +3427,11 @@
           mpStatusHtml('Escribe el <b>código de sala</b> que te pasó el anfitrión y toca UNIRME.');
           return;
         }
-        if (!mpPeerAvailable()){
-          mpShowPanel(true);
-          mpStatusHtml('<b style="color:#ff8fa3">Multijugador no disponible:</b> no se pudo cargar la librería de conexión. El modo solitario sigue funcionando; revisa tu internet y recarga.');
-          return;
-        }
+        mp.joinRetries = 0;
+        mpWhenPeerReady(function(){ mpJoinRoomNow(code); });
+      }
+      function mpJoinRoomNow(code){
+        code = mpCleanCode(code);
         mpTeardown(false);
         mp.role = 'guest';
         mp.code = code;
@@ -3811,13 +3838,14 @@
       mpJoinInput.addEventListener('keydown', function(e){ if (e.key === 'Enter') mpJoinRoom(mpJoinInput.value); });
       document.getElementById('mpCopy').addEventListener('click', function(){
         var code = mp.code || mpCodeEl.textContent;
-        function done(){ mpStatusHtml('Código <b>' + code + '</b> copiado. Pásaselo a tu invitado: abre este mismo juego, toca MULTIJUGADOR y lo escribe. La sala sigue abierta mientras tanto.'); }
+        var link = mpRoomLink(code);
+        function done(){ mpStatusHtml('Link de la sala copiado. Mándaselo a tu invitado: al abrirlo entra solo a tu sala. La sala sigue abierta mientras tanto.'); }
         if (navigator.clipboard && navigator.clipboard.writeText){
-          navigator.clipboard.writeText(code).then(done, function(){
-            mpStatusHtml('Tu código es <b>' + code + '</b> — cópialo tal cual y pásaselo a tu invitado.');
+          navigator.clipboard.writeText(link).then(done, function(){
+            mpStatusHtml('Tu link de sala es <b>' + link + '</b> — cópialo tal cual y pásaselo a tu invitado.');
           });
         } else {
-          mpStatusHtml('Tu código es <b>' + code + '</b> — cópialo tal cual y pásaselo a tu invitado.');
+          mpStatusHtml('Tu link de sala es <b>' + link + '</b> — cópialo tal cual y pásaselo a tu invitado.');
         }
       });
       document.querySelectorAll('.mp-leave').forEach(function(b){
