@@ -71,7 +71,9 @@
         font-size:13px; letter-spacing:.1em; font-weight:600; cursor:pointer; white-space:nowrap; }
       .mode.active{ background:rgba(56,225,255,.16); color:#eaf7ff; box-shadow:0 0 0 1px rgba(56,225,255,.5); }
 
-      #stick{ position:fixed; z-index:11; width:124px; height:124px; border-radius:50%; display:none;
+      #stickZone{ position:fixed; z-index:10; left:0; bottom:0; width:48%; height:48%; display:none; touch-action:none; }
+      body.fly #stickZone, body.car #stickZone{ display:block; }
+      #stick{ position:fixed; z-index:11; width:148px; height:148px; border-radius:50%; display:none;
         left:16px; bottom:calc(84px + env(safe-area-inset-bottom));
         border:1px solid rgba(56,225,255,.4); background:rgba(10,16,26,.45); touch-action:none; }
       /* Zona de reversa: SOLO el sector inferior del círculo (centrado abajo,
@@ -82,7 +84,7 @@
       #stick::after{ content:"REV"; position:absolute; left:50%; bottom:5px; transform:translateX(-50%);
         font-size:8px; font-weight:800; letter-spacing:.14em; color:rgba(255,170,160,.95); pointer-events:none;
         font-family:ui-monospace,Menlo,Consolas,monospace; }
-      #stickKnob{ position:absolute; left:50%; top:50%; width:52px; height:52px; border-radius:50%;
+      #stickKnob{ position:absolute; left:50%; top:50%; width:64px; height:64px; border-radius:50%;
         transform:translate(-50%,-50%); background:rgba(56,225,255,.25); border:1px solid rgba(56,225,255,.7);
         transition:background .12s ease, border-color .12s ease; }
       /* Feedback al entrar en reversa: el knob se tiñe rojo solo en esa zona */
@@ -319,6 +321,7 @@
     <div id="fps"></div>
     <div id="hint">Arrastra para mirar · Pellizca para acercar · Dos dedos para desplazar</div>
 
+    <div id="stickZone" aria-hidden="true"></div>
     <div id="stick"><div id="stickKnob"></div></div>
     <div id="altBtns">
       <button id="btnUp" type="button" aria-label="Subir">▲</button>
@@ -2829,6 +2832,7 @@
       window.addEventListener('keyup', function(e){ keys[e.code] = false; });
 
       var stick = document.getElementById('stick'), knob = document.getElementById('stickKnob'), stickId = null;
+      var stickZone = document.getElementById('stickZone');
       /* --- Mapeo del joystick (arregla el giro que se iba a reversa) ---
          Antes: mitad para arriba = avanzar, mitad para abajo = reversa.
          Empujar a fondo a la derecha/izquierda con cualquier inclinación
@@ -2843,12 +2847,13 @@
       var REV_START = 0.55;
       function joyForward(){
         var y = joy.y;
-        if (y < 0) return (y > -0.07) ? 0 : -y;         /* avanzar */
+        if (y < 0) return (y > -0.08) ? 0 : Math.pow(-y, 1.25); /* avanzar suave */
         if (y <= REV_START) return 0;                   /* lados y medio: neutro */
-        return -((y - REV_START) / (1 - REV_START));    /* reversa, solo abajo */
+        return -Math.pow((y - REV_START) / (1 - REV_START), 1.2); /* reversa, solo abajo */
       }
       function joySteer(){
-        return Math.abs(joy.x) < 0.06 ? 0 : joy.x;
+        var x = joy.x;
+        return Math.abs(x) < 0.08 ? 0 : Math.sign(x) * Math.pow(Math.abs(x), 1.35);
       }
       function stickMove(e){
         var r = stick.getBoundingClientRect(), cx = r.left + r.width/2, cy = r.top + r.height/2;
@@ -2858,10 +2863,32 @@
         stick.classList.toggle('rev', joy.y > REV_START);
         knob.style.transform = 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px))';
       }
-      stick.addEventListener('pointerdown', function(e){ stickId = e.pointerId; stick.setPointerCapture(e.pointerId); stickMove(e); });
+      function stickPlace(x, y){
+        var r = 74;
+        var cx = Math.max(r + 6, Math.min(window.innerWidth - r - 6, x));
+        var cy = Math.max(r + 6, Math.min(window.innerHeight - r - 6, y));
+        stick.style.left = (cx - r) + 'px';
+        stick.style.top = (cy - r) + 'px';
+        stick.style.bottom = 'auto';
+      }
+      function stickResetPlace(){
+        stick.style.left = '';
+        stick.style.top = '';
+        stick.style.bottom = '';
+      }
+      function stickStart(e){
+        stickId = e.pointerId;
+        stickPlace(e.clientX, e.clientY);
+        try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(err){ /* el movimiento sigue por pointerId */ }
+        stickMove(e);
+      }
+      stick.addEventListener('pointerdown', stickStart);
+      if (stickZone) stickZone.addEventListener('pointerdown', stickStart);
       stick.addEventListener('pointermove', function(e){ if (e.pointerId === stickId) stickMove(e); });
-      function stickEnd(e){ if (e.pointerId === stickId){ stickId = null; joy.x = 0; joy.y = 0; stick.classList.remove('rev'); knob.style.transform = 'translate(-50%,-50%)'; } }
+      if (stickZone) stickZone.addEventListener('pointermove', function(e){ if (e.pointerId === stickId) stickMove(e); });
+      function stickEnd(e){ if (e.pointerId === stickId){ stickId = null; joy.x = 0; joy.y = 0; stick.classList.remove('rev'); knob.style.transform = 'translate(-50%,-50%)'; stickResetPlace(); } }
       stick.addEventListener('pointerup', stickEnd); stick.addEventListener('pointercancel', stickEnd);
+      if (stickZone){ stickZone.addEventListener('pointerup', stickEnd); stickZone.addEventListener('pointercancel', stickEnd); }
       function bindHold(id, val){
         var el = document.getElementById(id);
         el.addEventListener('pointerdown', function(e){ e.preventDefault(); altMove = val; });
@@ -2877,7 +2904,7 @@
         orbit: 'Arrastra para mirar · Pellizca para acercar · Dos dedos para desplazar',
         fly: 'Arrastra para mirar · Joystick para moverte · ▲▼ para subir y bajar · WASD en escritorio',
         cine: 'Paseo automático entre los rascacielos · Cambia de modo cuando quieras',
-        car: 'Joystick: arriba avanza · lados solo giran · bien abajo (zona REV) reversa · Con otro dedo arrastra para mirar · ▲▼ subir/bajar'
+        car: 'Pon el pulgar abajo a la izquierda y maneja suave · Con otro dedo arrastra para mirar · ▲▼ subir/bajar'
       };
       function setMode(next){
         mode = next;
@@ -2979,25 +3006,27 @@
       function updateCar(dt, t){
         var turn = joySteer() + (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
         turn = THREE.MathUtils.clamp(turn, -1, 1);
-        carYaw -= turn * 1.5 * dt * (carSpeed < -1 ? -1 : 1);
+        carYaw -= turn * 1.05 * dt * (carSpeed < -1 ? -1 : 1);
         /* Acelerador desde el nuevo mapeo: lados = solo giro (0), reversa
            solo bien abajo. Las teclas W/S siguen dando avance/reversa plenos. */
         var throttle = joyForward() + (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
         throttle = THREE.MathUtils.clamp(throttle, -1, 1);
-        carSpeed += (throttle * 52 - carSpeed) * Math.min(1, dt * 1.6);
+        var targetSpeed = throttle * 38;
+        if (throttle === 0 && Math.abs(turn) > 0.05 && carSpeed > 0) targetSpeed = carSpeed * 0.92;
+        carSpeed += (targetSpeed - carSpeed) * Math.min(1, dt * 1.1);
         if (throttle === 0 && Math.abs(carSpeed) < 0.02) carSpeed = 0;
         carFwd.set(-Math.sin(carYaw), 0, -Math.cos(carYaw));
         carPos.addScaledVector(carFwd, carSpeed * dt);
         var vert = altMove + (keys.KeyE || keys.Space ? 1 : 0) - (keys.KeyQ ? 1 : 0);
-        carPos.y += vert * 22 * dt;
+        carPos.y += vert * 16 * dt;
         /* Límites suaves de altura y radio: empuje progresivo, sin rebotes */
         if (carPos.y < 7) carPos.y += (7 - carPos.y) * Math.min(1, dt * 3);
         if (carPos.y > 175) carPos.y -= (carPos.y - 175) * Math.min(1, dt * 3);
         var rr = Math.hypot(carPos.x, carPos.z);
         if (rr > 420){ carPos.x *= 420 / rr; carPos.z *= 420 / rr; }
         /* Pose: flotación leve, alabeo al girar y cabeceo según la velocidad */
-        var targetRoll = -turn * 0.38 * Math.min(1, Math.abs(carSpeed) / 30 + 0.25);
-        var targetPitch = THREE.MathUtils.clamp(-carSpeed * 0.0035, -0.16, 0.16);
+        var targetRoll = -turn * 0.22 * Math.min(1, Math.abs(carSpeed) / 30 + 0.25);
+        var targetPitch = THREE.MathUtils.clamp(-carSpeed * 0.0022, -0.1, 0.1);
         carRoll += (targetRoll - carRoll) * Math.min(1, dt * 4);
         carPitch += (targetPitch - carPitch) * Math.min(1, dt * 3);
         carGroup.position.set(carPos.x, carPos.y + Math.sin(t * 1.5) * 0.3, carPos.z);
@@ -3006,7 +3035,7 @@
            está arrastrando, el offset decae a cero y la cámara vuelve a
            quedar detrás del carro sin saltos. */
         if (!carLookDrag && (lookYaw !== 0 || lookPitch !== 0)){
-          var back = Math.min(1, dt * 3.2);
+          var back = Math.min(1, dt * 1.6);
           lookYaw -= lookYaw * back; lookPitch -= lookPitch * back;
           if (Math.abs(lookYaw) < 0.0015) lookYaw = 0;
           if (Math.abs(lookPitch) < 0.0015) lookPitch = 0;
@@ -3018,13 +3047,13 @@
            hacia adelante; al mirar alrededor, el foco se acerca al carro. */
         var effYaw = carYaw + lookYaw;
         carBack.set(Math.sin(effYaw), 0, Math.cos(effYaw));
-        var horiz = 13.5 * Math.cos(lookPitch);
+        var horiz = 19 * Math.cos(lookPitch);
         carCamPos.copy(carPos).addScaledVector(carBack, horiz);
-        carCamPos.y += 5.2 + Math.sin(lookPitch) * 13.5;
-        if (carCamPos.y < carPos.y + 1.2) carCamPos.y = carPos.y + 1.2;
-        camera.position.lerp(carCamPos, 1 - Math.pow(0.002, dt));
+        carCamPos.y += 7.5 + Math.sin(lookPitch) * 19;
+        if (carCamPos.y < carPos.y + 1.6) carCamPos.y = carPos.y + 1.6;
+        camera.position.lerp(carCamPos, 1 - Math.pow(0.01, dt));
         var aheadBlend = Math.max(0, 1 - (Math.abs(lookYaw) + Math.abs(lookPitch) * 1.4)) * Math.max(0, Math.cos(lookYaw));
-        carLook.copy(carPos).addScaledVector(carFwd, 11 * aheadBlend); carLook.y += 1.6;
+        carLook.copy(carPos).addScaledVector(carFwd, 16 * aheadBlend); carLook.y += 2.6;
         camera.lookAt(carLook);
       }
 
@@ -4013,6 +4042,11 @@
         var dt = 0, t = 0;
         try{
           dt = Math.min(clock.getDelta(), 0.05); t = clock.elapsedTime;
+          var targetFov = (mode === 'car') ? 70 : 58;
+          if (Math.abs(camera.fov - targetFov) > 0.01){
+            camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 3);
+            camera.updateProjectionMatrix();
+          }
           /* Luces constantes y estables: sin titileo, parpadeos, pulsos, ondas
              ni glitches. Ventanas, neón, hologramas, La Musa y balizas quedan
              prendidos todo el tiempo con el brillo fijo con el que se crearon;
