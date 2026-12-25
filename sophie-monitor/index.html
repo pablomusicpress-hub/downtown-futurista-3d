@@ -1,0 +1,1202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e13">
+<title>Sophie Monitor</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🐶</text></svg>">
+<style>
+:root {
+  --bg: #0b0e13;
+  --card: #151a22;
+  --text: #eef2f7;
+  --muted: #9aa7b5;
+  --accent: #ffb340;
+  --ok: #3ddc84;
+  --bad: #ff6b6b;
+  --border: #26303d;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 640px; padding: 16px;
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+header { display: flex; align-items: center; gap: 10px; }
+h1 { font-size: 22px; margin: 6px 0; }
+h2 { font-size: 16px; margin: 26px 0 8px; }
+.badge {
+  font-size: 12px; color: #111; background: var(--accent);
+  border-radius: 999px; padding: 2px 10px; font-weight: 600;
+}
+.hidden { display: none !important; }
+.lead { line-height: 1.5; }
+.hint { color: var(--muted); font-size: 14px; line-height: 1.5; }
+.warn {
+  background: #3a1d1d; border: 1px solid var(--bad); color: #ffd7d7;
+  border-radius: 10px; padding: 10px 12px; line-height: 1.45;
+}
+label { display: block; margin: 16px 0 6px; font-size: 14px; color: var(--muted); }
+.linkrow { display: flex; gap: 8px; }
+input, select {
+  flex: 1; min-width: 0; background: var(--card); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 12px; font-size: 15px;
+}
+button, .btn {
+  background: var(--accent); color: #111; border: 0; border-radius: 10px;
+  padding: 12px 16px; font-size: 15px; font-weight: 600; cursor: pointer;
+  text-decoration: none; text-align: center; display: inline-block;
+}
+button.secondary, .btn.secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+button.ghost { background: transparent; color: var(--muted); font-weight: 400; margin-top: 18px; padding: 6px 0; }
+button.active { background: var(--ok); color: #0a2013; }
+.btnrow { display: flex; gap: 10px; margin: 14px 0; flex-wrap: wrap; }
+.btnrow > * { flex: 1; }
+.videoWrap {
+  position: relative; background: #000; border-radius: 14px; overflow: hidden;
+  aspect-ratio: 16 / 9; margin: 12px 0;
+}
+.videoWrap video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.statusOverlay {
+  position: absolute; left: 10px; bottom: 10px;
+  background: rgba(0,0,0,.65); color: #fff; border-radius: 999px;
+  padding: 5px 12px; font-size: 13px;
+}
+.statusOverlay.live { background: rgba(10,60,35,.8); }
+.barkFlash {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  background: var(--accent); color: #111; font-weight: 700;
+  border-radius: 999px; padding: 8px 16px; white-space: nowrap;
+}
+.stats { list-style: none; padding: 0; margin: 10px 0; }
+.stats li {
+  display: flex; justify-content: space-between; gap: 12px;
+  padding: 9px 2px; border-bottom: 1px solid var(--border); font-size: 15px;
+}
+.stats span { color: var(--muted); }
+.meterLabel { margin-top: 8px; }
+.meter { height: 10px; background: var(--card); border-radius: 999px; overflow: hidden; }
+.meter > div { height: 100%; width: 0%; background: var(--ok); transition: width .12s linear; }
+
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🐶 Sophie Monitor</h1>
+  <span id="modeBadge" class="badge"></span>
+</header>
+
+<p id="insecureWarning" class="warn hidden">
+  Esta página no está en HTTPS: el navegador no dará acceso a cámara/micrófono.
+  Ábrela desde su dirección https (o en localhost para probar).
+</p>
+
+<!-- ============ CONFIGURACIÓN INICIAL (sin secreto) ============ -->
+<section id="setupView" class="hidden">
+  <p class="lead">Primera vez: se generaron tus dos links privados.
+  <strong>El link es la contraseña</strong>: quien lo tenga puede ver la cámara.
+  No lo compartas y guárdalo en un lugar seguro.</p>
+
+  <label>Link cámara (MacBook)</label>
+  <div class="linkrow">
+    <input id="setupCameraLink" readonly>
+    <button id="copyCameraLink" type="button">Copiar</button>
+  </div>
+
+  <label>Link iPhone</label>
+  <div class="linkrow">
+    <input id="setupViewerLink" readonly>
+    <button id="copyViewerLink" type="button">Copiar</button>
+  </div>
+
+  <p class="hint">En la MacBook abre el <em>link cámara</em> en Chrome y deja esa pestaña abierta.
+  En el iPhone abre el <em>link iPhone</em> en Safari. Cada equipo recuerda su link,
+  así que después basta abrir el sitio normal.</p>
+
+  <div class="btnrow">
+    <a id="goCamera" class="btn" href="#">Abrir como cámara en este equipo</a>
+    <a id="goViewer" class="btn secondary" href="#">Abrir como iPhone en este equipo</a>
+  </div>
+  <button id="regenSecret" type="button" class="ghost">Generar links nuevos (invalida los anteriores)</button>
+</section>
+
+<!-- ============ MODO CÁMARA (MacBook) ============ -->
+<section id="cameraView" class="hidden">
+  <div class="videoWrap">
+    <video id="cameraPreview" autoplay playsinline muted></video>
+    <div id="cameraStatus" class="statusOverlay">Iniciando cámara…</div>
+  </div>
+
+  <ul class="stats">
+    <li><span>Conexión</span><strong id="camConn">—</strong></li>
+    <li><span>Detector de ladridos</span><strong id="camDetector">cargando…</strong></li>
+    <li><span>Sensibilidad</span><strong id="camSensitivity">media</strong></li>
+    <li><span>Último ladrido</span><strong id="camLastBark">—</strong></li>
+    <li><span>Notificación</span><strong id="camNotify">—</strong></li>
+  </ul>
+
+  <label class="meterLabel">Nivel de audio</label>
+  <div class="meter"><div id="audioLevel"></div></div>
+
+  <p id="camError" class="warn hidden"></p>
+  <div class="btnrow">
+    <button id="camRetry" type="button" class="hidden">Reintentar cámara</button>
+    <button id="camTestNotify" type="button" class="secondary">Enviar notificación de prueba</button>
+  </div>
+
+  <p class="hint">Deja esta pestaña abierta, la tapa de la MacBook abierta y el equipo
+  conectado a la corriente. La detección de ladridos funciona aunque no estés mirando.
+  Tip: en Chrome activa <em>Configuración → Al iniciar → Continuar donde lo dejaste</em>
+  y agrega Chrome a los ítems de inicio de macOS para que se reabra solo.</p>
+</section>
+
+<!-- ============ MODO IPHONE (viewer) ============ -->
+<section id="viewerView" class="hidden">
+  <div class="videoWrap">
+    <video id="remoteVideo" autoplay playsinline muted></video>
+    <div id="viewerStatus" class="statusOverlay">Conectando…</div>
+    <div id="barkFlash" class="barkFlash hidden">🐶 ¡Sophie está ladrando!</div>
+  </div>
+
+  <div class="btnrow">
+    <button id="listenBtn" type="button">🔇 Escuchar</button>
+    <button id="talkBtn" type="button" class="secondary">🎙️ Hablar con Sophie</button>
+  </div>
+  <div class="btnrow">
+    <button id="pipBtn" type="button">🪟 Ventana flotante</button>
+    <button id="connectBtn" type="button" class="secondary">Desconectar</button>
+  </div>
+  <p id="pipHint" class="hint">Con <strong>Ventana flotante</strong> puedes salir de Safari
+  (a la pantalla de inicio u otra app) y seguir viendo a Sophie en la ventanita,
+  sin cerrar la pestaña. Si cierras la pestaña sí se corta el video en el iPhone
+  — ningún website puede seguir mostrándolo con la pestaña cerrada — pero al volver
+  a abrir el link reconecta solo, sin tocar nada.</p>
+  <p id="pipError" class="warn hidden"></p>
+
+  <ul class="stats">
+    <li><span>Último ladrido</span><strong id="viewLastBark">—</strong></li>
+    <li><span>Detector</span><strong id="viewDetector">—</strong></li>
+  </ul>
+
+  <h2>Ajustes</h2>
+  <label for="sensitivitySel">Sensibilidad de ladridos</label>
+  <select id="sensitivitySel">
+    <option value="baja">Baja (menos avisos)</option>
+    <option value="media" selected>Media</option>
+    <option value="alta">Alta (avisa más fácil)</option>
+  </select>
+
+  <h2>Notificaciones al iPhone</h2>
+  <p class="hint">Un website no puede enviar push con Safari cerrado. Para recibir el aviso
+  de ladridos instala la app gratuita <strong>ntfy</strong> y suscríbete a este topic
+  en este servidor. Si no lo haces, todo lo demás funciona igual y el ladrido se ve aquí.</p>
+  <label>Servidor ntfy</label>
+  <div class="linkrow">
+    <input id="ntfyServer" readonly>
+    <button id="copyNtfyServer" type="button">Copiar</button>
+  </div>
+  <label>Topic</label>
+  <div class="linkrow">
+    <input id="ntfyTopic" readonly>
+    <button id="copyNtfyTopic" type="button">Copiar</button>
+  </div>
+  <p class="hint">En la app ntfy: <em>+ → Suscribirse a un topic</em>, pega el topic y,
+  donde dice servidor, pon el servidor de arriba. Luego prueba:</p>
+  <button id="viewTestNotify" type="button" class="secondary">Enviar notificación de prueba</button>
+  <p id="notifyResult" class="hint"></p>
+
+  <h2>Tus links</h2>
+  <label>Link cámara (MacBook)</label>
+  <div class="linkrow">
+    <input id="viewCameraLink" readonly>
+    <button id="copyViewCameraLink" type="button">Copiar</button>
+  </div>
+  <label>Link iPhone</label>
+  <div class="linkrow">
+    <input id="viewViewerLink" readonly>
+    <button id="copyViewViewerLink" type="button">Copiar</button>
+  </div>
+  <p class="hint">El link es la contraseña. No lo compartas.</p>
+  <button id="forgetSecret" type="button" class="ghost">Olvidar el secreto en este equipo</button>
+</section>
+
+<audio id="remoteAudio" autoplay playsinline></audio>
+
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<script>
+'use strict';
+/*
+ * Sophie Monitor - lógica pura de decisión de ladridos.
+ * Sin dependencias: funciona en el navegador (window.BarkLogic)
+ * y en Node para las pruebas (module.exports).
+ *
+ * Entrada principal: categorías de YAMNet [{categoryName, score}, ...]
+ * Respaldo: métricas simples de audio {rms, bandRatio}.
+ * Salida: { bark: boolean, score, label, reason }
+ */
+(function (global) {
+  var DOG_LABEL = /bark|bow-wow|yip|howl|whimper|growl|dog/i;
+
+  // Umbrales por sensibilidad. "hits" = detecciones seguidas dentro de
+  // la ventana que se exigen antes de avisar (reduce falsas alarmas).
+  var PROFILES = {
+    baja:  { labelThreshold: 0.55, dogThreshold: 0.80, hits: 3, windowMs: 4000, heuristicRms: 0.22, heuristicBand: 0.55 },
+    media: { labelThreshold: 0.35, dogThreshold: 0.60, hits: 2, windowMs: 4000, heuristicRms: 0.14, heuristicBand: 0.45 },
+    alta:  { labelThreshold: 0.20, dogThreshold: 0.45, hits: 2, windowMs: 5000, heuristicRms: 0.08, heuristicBand: 0.35 }
+  };
+
+  // Un ladrido clarísimo avisa de una vez, sin esperar repeticiones.
+  var STRONG_SCORE = 0.85;
+
+  function profileFor(sensitivity) {
+    return PROFILES[sensitivity] || PROFILES.media;
+  }
+
+  // Mejor puntaje de "perro" en las categorías de YAMNet.
+  // "Bark/Yip/Howl..." usan el umbral normal; la categoría genérica
+  // "Dog" exige más puntaje porque también sube con otros sonidos.
+  function dogScore(categories, sensitivity) {
+    var p = profileFor(sensitivity);
+    var best = { score: 0, label: null, isHit: false };
+    if (!Array.isArray(categories)) return best;
+    for (var i = 0; i < categories.length; i++) {
+      var c = categories[i] || {};
+      var name = String(c.categoryName || c.label || '');
+      var score = Number(c.score) || 0;
+      if (!DOG_LABEL.test(name)) continue;
+      var isGenericDog = /^dog$/i.test(name.trim());
+      var threshold = isGenericDog ? p.dogThreshold : p.labelThreshold;
+      if (score > best.score) {
+        best = { score: score, label: name, isHit: score >= threshold };
+      } else if (score >= threshold && !best.isHit) {
+        best = { score: score, label: name, isHit: true };
+      }
+    }
+    return best;
+  }
+
+  function createDetector(options) {
+    options = options || {};
+    var sensitivity = options.sensitivity || 'media';
+    var cooldownMs = options.cooldownMs != null ? options.cooldownMs : 120000;
+    var hitTimes = [];
+    var lastBarkAt = -Infinity;
+
+    function decide(isHit, score, label, now, strong) {
+      if (!isHit) return { bark: false, score: score, label: label, reason: 'sin-deteccion' };
+      if (now - lastBarkAt < cooldownMs) {
+        return { bark: false, score: score, label: label, reason: 'cooldown' };
+      }
+      var p = profileFor(sensitivity);
+      hitTimes = hitTimes.filter(function (t) { return now - t <= p.windowMs; });
+      hitTimes.push(now);
+      if (strong || hitTimes.length >= p.hits) {
+        lastBarkAt = now;
+        hitTimes = [];
+        return { bark: true, score: score, label: label, reason: strong ? 'fuerte' : 'repetido' };
+      }
+      return { bark: false, score: score, label: label, reason: 'esperando-confirmacion' };
+    }
+
+    return {
+      setSensitivity: function (s) {
+        if (PROFILES[s]) { sensitivity = s; hitTimes = []; }
+      },
+      getSensitivity: function () { return sensitivity; },
+      // categories: salida de YAMNet. now: ms (Date.now()).
+      observeCategories: function (categories, now) {
+        now = now == null ? Date.now() : now;
+        var d = dogScore(categories, sensitivity);
+        return decide(d.isHit, d.score, d.label, now, d.isHit && d.score >= STRONG_SCORE);
+      },
+      // Respaldo sin modelo: volumen (rms 0..1) y proporción de energía
+      // en la banda típica del ladrido (300-2000 Hz), 0..1.
+      observeHeuristic: function (metrics, now) {
+        now = now == null ? Date.now() : now;
+        var p = profileFor(sensitivity);
+        var rms = Number(metrics && metrics.rms) || 0;
+        var band = Number(metrics && metrics.bandRatio) || 0;
+        var isHit = rms >= p.heuristicRms && band >= p.heuristicBand;
+        return decide(isHit, rms, 'heuristico', now, rms >= 0.45 && band >= 0.6);
+      },
+      reset: function () { hitTimes = []; lastBarkAt = -Infinity; }
+    };
+  }
+
+  var api = {
+    PROFILES: PROFILES,
+    STRONG_SCORE: STRONG_SCORE,
+    dogScore: dogScore,
+    createDetector: createDetector
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  global.BarkLogic = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+'use strict';
+/*
+ * Sophie Monitor - derivación determinística desde el secreto del link.
+ * El secreto nunca sale del navegador: solo se usan hashes SHA-256 de él
+ * como ID de PeerJS y como topic de notificaciones.
+ * Funciona en navegador (window.SophieDerive) y en Node (pruebas).
+ */
+(function (global) {
+  function getCrypto() {
+    if (global.crypto && global.crypto.subtle) return global.crypto;
+    // Node >= 19 expone globalThis.crypto; esto es solo un respaldo.
+    try { return require('crypto').webcrypto; } catch (e) { return null; }
+  }
+
+  function bytesToHex(buf) {
+    var bytes = new Uint8Array(buf);
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      out += bytes[i].toString(16).padStart(2, '0');
+    }
+    return out;
+  }
+
+  function sha256Hex(text) {
+    var c = getCrypto();
+    if (!c) return Promise.reject(new Error('WebCrypto no disponible'));
+    var data = new TextEncoder().encode(String(text));
+    return c.subtle.digest('SHA-256', data).then(bytesToHex);
+  }
+
+  // Secreto fuerte: 24 bytes aleatorios -> 32 caracteres base64url.
+  function generateSecret() {
+    var c = getCrypto();
+    var bytes = new Uint8Array(24);
+    c.getRandomValues(bytes);
+    var bin = '';
+    bytes.forEach(function (b) { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  // ID fijo de la cámara en PeerJS: 'sophie-' + 32 hex de SHA-256(secreto)
+  function cameraPeerId(secret) {
+    return sha256Hex(secret).then(function (hex) {
+      return 'sophie-' + hex.slice(0, 32);
+    });
+  }
+
+  // Topic de ntfy: 'sophie-' + 24 hex de SHA-256('ntfy:' + secreto)
+  function ntfyTopic(secret) {
+    return sha256Hex('ntfy:' + secret).then(function (hex) {
+      return 'sophie-' + hex.slice(0, 24);
+    });
+  }
+
+  /*
+   * Servidores ntfy públicos que SÍ aceptan publicar desde una página web.
+   * Ojo: ntfy.sh bloquea publicar desde otros sitios web desde dic. 2026
+   * (responde 403), por eso se usan servidores comunitarios, con respaldo.
+   * Verificado 2026-12-24: ntfy.tedomum.fr acepta POST con Origin ajeno
+   * (HTTP 200, CORS *). Solo viaja el texto "Sophie está ladrando" + hora.
+   */
+  var NTFY_SERVERS = [
+    'https://ntfy.tedomum.fr',
+    'https://ntfy.adminforge.de',
+    'https://ntfy.envs.net'
+  ];
+
+  // STUN gratuito de Google + TURN gratuito de OpenRelay (credenciales
+  // públicas compartidas; puede tener límite de uso). El TURN solo se usa
+  // si la conexión directa falla por el tipo de red (NAT).
+  var ICE_SERVERS = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+  ];
+
+  var api = {
+    sha256Hex: sha256Hex,
+    generateSecret: generateSecret,
+    cameraPeerId: cameraPeerId,
+    ntfyTopic: ntfyTopic,
+    NTFY_SERVERS: NTFY_SERVERS,
+    ICE_SERVERS: ICE_SERVERS
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  global.SophieDerive = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+'use strict';
+/* Sophie Monitor - un solo website estático, sin backend.
+ * MacBook: ?mode=camera  ·  iPhone: modo normal (viewer)
+ * El secreto viaja en el fragmento del link (#s=...) y nunca llega al
+ * servidor que hospeda la página. Video/audio: WebRTC (PeerJS solo
+ * hace la señalización; el media va cifrado DTLS entre los equipos).
+ */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var LS_SECRET = 'sophie.secret';
+  var LS_SENS = 'sophie.sensitivity';
+  var LS_LISTEN = 'sophie.listening';
+
+  function show(el) { el.classList.remove('hidden'); }
+  function hide(el) { el.classList.add('hidden'); }
+  function fmtTime(ts) {
+    return new Date(ts).toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' });
+  }
+  function copyText(text, btn) {
+    function done() {
+      if (!btn) return;
+      var old = btn.textContent;
+      btn.textContent = '¡Copiado!';
+      setTimeout(function () { btn.textContent = old; }, 1600);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+    } else fallback();
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta);
+      ta.select(); try { document.execCommand('copy'); } catch (e) {}
+      ta.remove(); done();
+    }
+  }
+
+  // ---------- secreto y links ----------
+  var params = new URLSearchParams(location.search);
+  var mode = params.get('mode') === 'camera' ? 'camera' : 'viewer';
+  var frag = new URLSearchParams(location.hash.replace(/^#/, ''));
+  var secret = frag.get('s') || localStorage.getItem(LS_SECRET) || '';
+
+  if (frag.get('s')) {
+    localStorage.setItem(LS_SECRET, secret);
+    // Quita el secreto de la barra de direcciones (ya quedó guardado).
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  function baseUrl() {
+    return location.origin && location.origin !== 'null'
+      ? location.origin + location.pathname
+      : location.href.split('#')[0].split('?')[0];
+  }
+  function cameraLink(s) { return baseUrl() + '?mode=camera#s=' + s; }
+  function viewerLink(s) { return baseUrl() + '#s=' + s; }
+
+  if (!window.isSecureContext) show($('insecureWarning'));
+
+  // ---------- notificaciones ntfy ----------
+  // ntfy.sh bloquea publicar desde otros sitios web (403); se usan
+  // servidores comunitarios que sí lo permiten, con respaldo en cadena.
+  function sendNotification(topic, title, body) {
+    var servers = window.SophieDerive.NTFY_SERVERS.slice();
+    function attempt() {
+      var server = servers.shift();
+      if (!server) return Promise.reject(new Error('sin servidor ntfy disponible'));
+      return fetch(server + '/' + encodeURIComponent(topic), {
+        method: 'POST',
+        headers: { 'Title': title, 'Priority': 'high', 'Tags': 'dog' },
+        body: body
+      }).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return server;
+      }).catch(function () { return attempt(); });
+    }
+    return attempt();
+  }
+
+  // ---------- pantalla inicial ----------
+  if (!secret) {
+    $('modeBadge').textContent = 'configuración';
+    show($('setupView'));
+    var setupSecret = '';
+    function renderSetup() {
+      $('setupCameraLink').value = cameraLink(setupSecret);
+      $('setupViewerLink').value = viewerLink(setupSecret);
+      $('goCamera').href = cameraLink(setupSecret);
+      $('goViewer').href = viewerLink(setupSecret);
+      localStorage.setItem(LS_SECRET, setupSecret);
+    }
+    setupSecret = window.SophieDerive.generateSecret();
+    renderSetup();
+    $('copyCameraLink').onclick = function () { copyText($('setupCameraLink').value, this); };
+    $('copyViewerLink').onclick = function () { copyText($('setupViewerLink').value, this); };
+    $('regenSecret').onclick = function () {
+      setupSecret = window.SophieDerive.generateSecret();
+      renderSetup();
+    };
+    return;
+  }
+
+  var sensitivity = localStorage.getItem(LS_SENS) || 'media';
+  if (['baja', 'media', 'alta'].indexOf(sensitivity) < 0) sensitivity = 'media';
+
+  var peerConfig = { config: { iceServers: window.SophieDerive.ICE_SERVERS }, debug: 0 };
+
+  // =====================================================================
+  // MODO CÁMARA (MacBook)
+  // =====================================================================
+  if (mode === 'camera') {
+    $('modeBadge').textContent = 'cámara · MacBook';
+    show($('cameraView'));
+    $('camSensitivity').textContent = sensitivity;
+
+    var localStream = null;
+    var peer = null;
+    var dataConn = null;
+    var mediaCall = null;
+    var cameraPeerId = null;
+    var topic = null;
+    var peerRetryMs = 2000;
+    var detector = window.BarkLogic.createDetector({ sensitivity: sensitivity, cooldownMs: 120000 });
+    var classifier = null;
+    var detectorMode = 'cargando modelo YAMNet (respaldo activo)';
+    var lastBarkAt = null;
+
+    function setStatus(text, live) {
+      var el = $('cameraStatus');
+      el.textContent = text;
+      el.classList.toggle('live', !!live);
+      $('camConn').textContent = text;
+    }
+    function setDetectorLabel() { $('camDetector').textContent = detectorMode; }
+    setDetectorLabel();
+
+    function sendData(msg) {
+      if (dataConn && dataConn.open) { try { dataConn.send(msg); } catch (e) {} }
+    }
+    function sendStatus() {
+      sendData({
+        type: 'status', detector: detectorMode, sensitivity: sensitivity,
+        lastBarkAt: lastBarkAt
+      });
+    }
+
+    function onBark(now) {
+      lastBarkAt = now;
+      $('camLastBark').textContent = fmtTime(now);
+      sendData({ type: 'bark', at: now });
+      if (!topic) return;
+      $('camNotify').textContent = 'enviando…';
+      sendNotification(topic, 'Sophie Monitor', '🐶 Sophie está ladrando · ' + fmtTime(now))
+        .then(function (server) {
+          $('camNotify').textContent = 'enviada ' + fmtTime(Date.now()) + ' (' + server.replace('https://', '') + ')';
+        })
+        .catch(function () {
+          $('camNotify').textContent = 'falló ' + fmtTime(Date.now()) + ' (revisa internet)';
+        });
+    }
+
+    $('camTestNotify').onclick = function () {
+      if (!topic) return;
+      $('camNotify').textContent = 'enviando prueba…';
+      sendNotification(topic, 'Sophie Monitor', 'Prueba de notificación ✅ ' + fmtTime(Date.now()))
+        .then(function (server) {
+          $('camNotify').textContent = 'prueba enviada (' + server.replace('https://', '') + ')';
+        })
+        .catch(function () { $('camNotify').textContent = 'la prueba falló'; });
+    };
+
+    // ----- pantalla siempre encendida (best effort) -----
+    var wakeLock = null;
+    function requestWakeLock() {
+      if (!navigator.wakeLock) return;
+      navigator.wakeLock.request('screen').then(function (wl) {
+        wakeLock = wl;
+        wl.addEventListener('release', function () { wakeLock = null; });
+      }).catch(function () {});
+    }
+    requestWakeLock();
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && !wakeLock) requestWakeLock();
+    });
+
+    // ----- cámara y micrófono -----
+    function startMedia() {
+      hide($('camError')); hide($('camRetry'));
+      setStatus('Iniciando cámara…');
+      return navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      }).then(function (stream) {
+        localStream = stream;
+        $('cameraPreview').srcObject = stream;
+        stream.getVideoTracks().forEach(function (t) {
+          t.addEventListener('ended', function () {
+            setStatus('Cámara detenida');
+            showCamError('La cámara se detuvo (¿otra app la está usando?).');
+          });
+        });
+        startAudioAnalysis(stream);
+        setStatus('Esperando iPhone…');
+      }).catch(function (err) {
+        setStatus('Sin cámara');
+        showCamError('No se pudo abrir cámara/micrófono: ' + err.name +
+          '. Revisa el permiso en Chrome (candado en la barra de direcciones) ' +
+          'y que ninguna otra app esté usando la cámara.');
+      });
+    }
+    function showCamError(text) {
+      var el = $('camError');
+      el.textContent = text;
+      show(el); show($('camRetry'));
+    }
+    $('camRetry').onclick = startMedia;
+
+    // ----- análisis de audio / detector de ladridos -----
+    var audioCtx = null, analyser = null, pcmChunks = [], pcmTotal = 0;
+
+    function startAudioAnalysis(stream) {
+      try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      } catch (e) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      var source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+
+      function pushPcm(samples) {
+        pcmChunks.push(samples);
+        pcmTotal += samples.length;
+        while (pcmTotal > audioCtx.sampleRate * 2 && pcmChunks.length > 1) {
+          pcmTotal -= pcmChunks[0].length;
+          pcmChunks.shift();
+        }
+      }
+
+      var workletCode =
+        'class P extends AudioWorkletProcessor{' +
+        'process(inputs){var ch=inputs[0]&&inputs[0][0];' +
+        'if(ch)this.port.postMessage(ch.slice(0));return true;}}' +
+        'registerProcessor("sophie-pcm",P);';
+      var blobUrl = URL.createObjectURL(new Blob([workletCode], { type: 'application/javascript' }));
+      if (audioCtx.audioWorklet) {
+        audioCtx.audioWorklet.addModule(blobUrl).then(function () {
+          var node = new AudioWorkletNode(audioCtx, 'sophie-pcm');
+          node.port.onmessage = function (e) { pushPcm(e.data); };
+          source.connect(node);
+        }).catch(function () { scriptProcessorFallback(source, pushPcm); });
+      } else {
+        scriptProcessorFallback(source, pushPcm);
+      }
+
+      document.addEventListener('click', function () {
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        var ra = $('remoteAudio');
+        if (ra.srcObject && ra.paused) ra.play().catch(function () {});
+      });
+
+      loadYamnet();
+      setInterval(analyzeTick, 500);
+    }
+
+    function scriptProcessorFallback(source, pushPcm) {
+      var node = audioCtx.createScriptProcessor(4096, 1, 1);
+      node.onaudioprocess = function (e) {
+        pushPcm(e.inputBuffer.getChannelData(0).slice(0));
+      };
+      source.connect(node);
+      node.connect(audioCtx.destination);
+    }
+
+    function loadYamnet() {
+      import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio/audio_bundle.mjs')
+        .then(function (MP) {
+          return MP.FilesetResolver.forAudioTasks(
+            'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio/wasm'
+          ).then(function (fileset) {
+            return MP.AudioClassifier.createFromOptions(fileset, {
+              baseOptions: {
+                modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite'
+              },
+              maxResults: 5
+            });
+          });
+        })
+        .then(function (c) {
+          classifier = c;
+          detectorMode = 'modelo YAMNet (local)';
+          setDetectorLabel(); sendStatus();
+        })
+        .catch(function () {
+          classifier = null;
+          detectorMode = 'respaldo por volumen (modelo no cargó)';
+          setDetectorLabel(); sendStatus();
+        });
+    }
+
+    function lastSamples(n) {
+      var out = new Float32Array(n);
+      var pos = n;
+      for (var i = pcmChunks.length - 1; i >= 0 && pos > 0; i--) {
+        var chunk = pcmChunks[i];
+        var take = Math.min(chunk.length, pos);
+        out.set(chunk.subarray(chunk.length - take), pos - take);
+        pos -= take;
+      }
+      return out;
+    }
+
+    function analyzeTick() {
+      if (!analyser) return;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(function () {});
+        $('camDetector').textContent = detectorMode + ' · haz clic en la página para activar audio';
+        return;
+      }
+      var td = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(td);
+      var sum = 0;
+      for (var i = 0; i < td.length; i++) sum += td[i] * td[i];
+      var rms = Math.sqrt(sum / td.length);
+      $('audioLevel').style.width = Math.min(100, Math.round(rms * 300)) + '%';
+
+      var now = Date.now();
+      var result = null;
+      if (classifier) {
+        if (rms < 0.008) return; // silencio: no gastar CPU clasificando
+        try {
+          var samples = lastSamples(audioCtx.sampleRate); // ~1 segundo
+          var results = classifier.classify(samples, audioCtx.sampleRate);
+          var first = Array.isArray(results) ? results[0] : results;
+          var categories = first && first.classifications && first.classifications[0]
+            ? first.classifications[0].categories : [];
+          result = detector.observeCategories(categories, now);
+        } catch (e) {
+          classifier = null;
+          detectorMode = 'respaldo por volumen (modelo falló)';
+          setDetectorLabel(); sendStatus();
+        }
+      }
+      if (!result) {
+        var fd = new Uint8Array(analyser.frequencyBinCount);
+        analyser.getByteFrequencyData(fd);
+        var binHz = audioCtx.sampleRate / analyser.fftSize;
+        var band = 0, total = 0;
+        for (var b = 0; b < fd.length; b++) {
+          var e = fd[b] * fd[b];
+          total += e;
+          var hz = b * binHz;
+          if (hz >= 300 && hz <= 2000) band += e;
+        }
+        result = detector.observeHeuristic(
+          { rms: rms, bandRatio: total > 0 ? band / total : 0 }, now);
+      }
+      if (result && result.bark) onBark(now);
+    }
+
+    // ----- PeerJS: esperar al iPhone -----
+    function createPeer() {
+      if (peer) { try { peer.destroy(); } catch (e) {} }
+      peer = new Peer(cameraPeerId, peerConfig);
+
+      peer.on('open', function () {
+        peerRetryMs = 2000;
+        if (!mediaCall) setStatus('Esperando iPhone…');
+      });
+      peer.on('disconnected', function () {
+        setStatus('Reconectando…');
+        try { peer.reconnect(); } catch (e) { schedulePeerRecreate(); }
+      });
+      peer.on('error', function (err) {
+        if (err.type === 'unavailable-id' || err.type === 'network' ||
+            err.type === 'server-error' || err.type === 'socket-error' ||
+            err.type === 'socket-closed') {
+          // unavailable-id: la sesión anterior aún no expiró tras recargar.
+          setStatus('Reconectando…');
+          schedulePeerRecreate();
+        }
+      });
+      peer.on('connection', function (conn) {
+        if (dataConn && dataConn.open) { try { dataConn.close(); } catch (e) {} }
+        dataConn = conn;
+        conn.on('open', sendStatus);
+        conn.on('data', function (msg) {
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.type === 'settings' &&
+              ['baja', 'media', 'alta'].indexOf(msg.sensitivity) >= 0) {
+            sensitivity = msg.sensitivity;
+            localStorage.setItem(LS_SENS, sensitivity);
+            detector.setSensitivity(sensitivity);
+            $('camSensitivity').textContent = sensitivity;
+            sendStatus();
+          }
+        });
+        conn.on('close', function () { if (dataConn === conn) dataConn = null; });
+      });
+      peer.on('call', function (call) {
+        if (!localStream) { try { call.close(); } catch (e) {} return; }
+        if (mediaCall) { try { mediaCall.close(); } catch (e) {} }
+        mediaCall = call;
+        call.answer(localStream);
+        setStatus('En vivo con el iPhone', true);
+        call.on('stream', function (remote) {
+          var ra = $('remoteAudio');
+          ra.srcObject = remote;
+          ra.play().catch(function () {
+            $('camConn').textContent = 'En vivo · haz clic en la página para oír al iPhone';
+          });
+        });
+        function ended() {
+          if (mediaCall === call) {
+            mediaCall = null;
+            $('remoteAudio').srcObject = null;
+            setStatus('Esperando iPhone…');
+          }
+        }
+        call.on('close', ended);
+        call.on('error', ended);
+        if (call.peerConnection) {
+          call.peerConnection.addEventListener('iceconnectionstatechange', function () {
+            var st = call.peerConnection.iceConnectionState;
+            if (st === 'failed' || st === 'closed') { try { call.close(); } catch (e) {} ended(); }
+          });
+        }
+      });
+    }
+    var peerRecreateTimer = null;
+    function schedulePeerRecreate() {
+      if (peerRecreateTimer) return;
+      peerRecreateTimer = setTimeout(function () {
+        peerRecreateTimer = null;
+        peerRetryMs = Math.min(peerRetryMs * 2, 30000);
+        createPeer();
+      }, peerRetryMs);
+    }
+
+    Promise.all([
+      window.SophieDerive.cameraPeerId(secret),
+      window.SophieDerive.ntfyTopic(secret)
+    ]).then(function (vals) {
+      cameraPeerId = vals[0];
+      topic = vals[1];
+      createPeer();
+      startMedia();
+    });
+    return;
+  }
+
+  // =====================================================================
+  // MODO IPHONE (viewer)
+  // =====================================================================
+  $('modeBadge').textContent = 'iPhone';
+  show($('viewerView'));
+  $('sensitivitySel').value = sensitivity;
+  $('viewCameraLink').value = cameraLink(secret);
+  $('viewViewerLink').value = viewerLink(secret);
+  $('ntfyServer').value = window.SophieDerive.NTFY_SERVERS[0].replace('https://', '');
+  $('copyViewCameraLink').onclick = function () { copyText($('viewCameraLink').value, this); };
+  $('copyViewViewerLink').onclick = function () { copyText($('viewViewerLink').value, this); };
+  $('copyNtfyServer').onclick = function () { copyText($('ntfyServer').value, this); };
+  $('copyNtfyTopic').onclick = function () { copyText($('ntfyTopic').value, this); };
+  $('forgetSecret').onclick = function () {
+    localStorage.removeItem(LS_SECRET);
+    location.href = baseUrl();
+  };
+
+  var cameraId = null;
+  var viewTopic = null;
+  var vPeer = null;
+  var vData = null;
+  var vCall = null;
+  var micStream = null;
+  var micTrack = null;
+  var talking = false;
+  var listening = localStorage.getItem(LS_LISTEN) === '1';
+  var wantConnected = true;
+  var vLive = false;
+  var retryMs = 3000;
+  var retryTimer = null;
+  var streamTimer = null;
+
+  function setViewerStatus(text, live) {
+    var el = $('viewerStatus');
+    el.textContent = text;
+    el.classList.toggle('live', !!live);
+  }
+
+  window.SophieDerive.ntfyTopic(secret).then(function (t) {
+    viewTopic = t;
+    $('ntfyTopic').value = t;
+  });
+  $('viewTestNotify').onclick = function () {
+    if (!viewTopic) return;
+    $('notifyResult').textContent = 'Enviando prueba…';
+    sendNotification(viewTopic, 'Sophie Monitor', 'Prueba de notificación ✅ ' + fmtTime(Date.now()))
+      .then(function (server) {
+        $('notifyResult').textContent = 'Prueba enviada vía ' + server.replace('https://', '') +
+          '. Si no llegó al iPhone, revisa la suscripción en la app ntfy.';
+      })
+      .catch(function () {
+        $('notifyResult').textContent = 'La prueba falló. Revisa tu conexión e inténtalo otra vez.';
+      });
+  };
+
+  $('sensitivitySel').onchange = function () {
+    sensitivity = this.value;
+    localStorage.setItem(LS_SENS, sensitivity);
+    if (vData && vData.open) {
+      try { vData.send({ type: 'settings', sensitivity: sensitivity }); } catch (e) {}
+    }
+  };
+
+  function renderListenBtn() {
+    var btn = $('listenBtn');
+    btn.textContent = listening ? '🔊 Escuchando' : '🔇 Escuchar';
+    btn.classList.toggle('active', listening);
+  }
+  renderListenBtn();
+  $('listenBtn').onclick = function () {
+    listening = !listening;
+    localStorage.setItem(LS_LISTEN, listening ? '1' : '0');
+    $('remoteVideo').muted = !listening;
+    renderListenBtn();
+    if (listening) {
+      $('remoteVideo').play().catch(function () {
+        // iOS puede exigir un toque para audio: refleja el estado real.
+        listening = false;
+        $('remoteVideo').muted = true;
+        renderListenBtn();
+      });
+    }
+  };
+
+  // Ventana flotante (Picture-in-Picture): salir de Safari sin cerrar
+  // la pestaña y seguir viendo a Sophie.
+  $('pipBtn').onclick = function () {
+    var v = $('remoteVideo');
+    var err = $('pipError');
+    hide(err);
+    function fail(msg) {
+      err.textContent = msg;
+      show(err);
+    }
+    if (!v.srcObject) {
+      fail('Todavía no hay video en vivo. Espera a que conecte con la cámara y prueba otra vez.');
+      return;
+    }
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture().catch(function () {});
+      return;
+    }
+    if (v.requestPictureInPicture) {
+      v.play().catch(function () {}).then(function () {
+        return v.requestPictureInPicture();
+      }).catch(function () {
+        fail('Este navegador no permitió la ventana flotante. En el iPhone usa Safari actualizado y no cierres la pestaña.');
+      });
+    } else if (v.webkitSupportsPresentationMode &&
+               v.webkitSupportsPresentationMode('picture-in-picture')) {
+      try {
+        v.webkitSetPresentationMode('picture-in-picture');
+      } catch (e) {
+        fail('Safari no permitió la ventana flotante en este momento. Prueba con el video ya en vivo.');
+      }
+    } else {
+      fail('La ventana flotante no está disponible en este navegador. Deja la pestaña abierta para seguir viendo a Sophie.');
+    }
+  };
+
+  $('talkBtn').onclick = function () {
+    talking = !talking;
+    if (micTrack) micTrack.enabled = talking;
+    this.textContent = talking ? '🎙️ Hablando… toca para parar' : '🎙️ Hablar con Sophie';
+    this.classList.toggle('active', talking);
+  };
+
+  $('connectBtn').onclick = function () {
+    if (wantConnected) {
+      wantConnected = false;
+      clearTimeout(retryTimer); clearTimeout(streamTimer);
+      if (vCall) { try { vCall.close(); } catch (e) {} vCall = null; }
+      if (vData) { try { vData.close(); } catch (e) {} vData = null; }
+      $('remoteVideo').srcObject = null;
+      vLive = false;
+      setViewerStatus('Desconectado');
+      this.textContent = 'Conectar';
+    } else {
+      wantConnected = true;
+      retryMs = 3000;
+      this.textContent = 'Desconectar';
+      attemptConnect();
+    }
+  };
+
+  function silentStream() {
+    // Respaldo si el iPhone no da permiso de micrófono: igual puedes ver.
+    try {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      var dest = ctx.createMediaStreamDestination();
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      gain.gain.value = 0;
+      osc.connect(gain); gain.connect(dest); osc.start();
+      return dest.stream;
+    } catch (e) {
+      return new MediaStream();
+    }
+  }
+
+  function getMic() {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false
+    }).then(function (stream) {
+      micStream = stream;
+      micTrack = stream.getAudioTracks()[0] || null;
+      if (micTrack) micTrack.enabled = talking;
+      return stream;
+    }).catch(function () {
+      micStream = silentStream();
+      micTrack = null;
+      $('talkBtn').textContent = '🎙️ Sin permiso de micrófono';
+      return micStream;
+    });
+  }
+
+  function scheduleRetry(reason) {
+    if (!wantConnected || retryTimer) return;
+    setViewerStatus(reason || 'Cámara no disponible · reintentando…');
+    retryTimer = setTimeout(function () {
+      retryTimer = null;
+      retryMs = Math.min(retryMs * 1.6, 20000);
+      attemptConnect();
+    }, retryMs);
+  }
+
+  function attemptConnect() {
+    if (!wantConnected || !vPeer || vPeer.disconnected || vPeer.destroyed) return;
+    setViewerStatus('Conectando con la cámara…');
+    if (vCall) { try { vCall.close(); } catch (e) {} vCall = null; }
+    if (vData) { try { vData.close(); } catch (e) {} vData = null; }
+
+    vData = vPeer.connect(cameraId, { serialization: 'json', reliable: true });
+    vData.on('open', function () {
+      try { vData.send({ type: 'settings', sensitivity: sensitivity }); } catch (e) {}
+    });
+    vData.on('data', function (msg) {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'bark') {
+        $('viewLastBark').textContent = fmtTime(msg.at || Date.now());
+        show($('barkFlash'));
+        if (navigator.vibrate) navigator.vibrate(200);
+        setTimeout(function () { hide($('barkFlash')); }, 6000);
+      } else if (msg.type === 'status') {
+        if (msg.detector) $('viewDetector').textContent = msg.detector;
+        if (msg.lastBarkAt) $('viewLastBark').textContent = fmtTime(msg.lastBarkAt);
+      }
+    });
+
+    var call = vPeer.call(cameraId, micStream);
+    vCall = call;
+    var gotStream = false;
+    clearTimeout(streamTimer);
+    streamTimer = setTimeout(function () {
+      if (!gotStream && wantConnected) {
+        try { call.close(); } catch (e) {}
+        scheduleRetry('Cámara no disponible · reintentando…');
+      }
+    }, 9000);
+    call.on('stream', function (remote) {
+      gotStream = true;
+      vLive = true;
+      clearTimeout(streamTimer);
+      retryMs = 3000;
+      var v = $('remoteVideo');
+      v.srcObject = remote;
+      v.muted = !listening;
+      v.play().catch(function () {
+        // Autoplay con audio bloqueado por iOS: sigue en vivo en silencio
+        // y el botón refleja que hay que tocar "Escuchar".
+        if (listening) {
+          listening = false;
+          v.muted = true;
+          renderListenBtn();
+          v.play().catch(function () {});
+        }
+      });
+      setViewerStatus('🔴 En vivo', true);
+    });
+    function ended() {
+      clearTimeout(streamTimer);
+      vLive = false;
+      if (vCall === call) vCall = null;
+      if (wantConnected) scheduleRetry('Se perdió la conexión · reintentando…');
+    }
+    call.on('close', ended);
+    call.on('error', ended);
+    if (call.peerConnection) {
+      call.peerConnection.addEventListener('iceconnectionstatechange', function () {
+        var st = call.peerConnection.iceConnectionState;
+        if ((st === 'failed' || st === 'closed') && wantConnected) {
+          try { call.close(); } catch (e) {}
+          ended();
+        }
+      });
+    }
+  }
+
+  function createViewerPeer() {
+    vPeer = new Peer(peerConfig);
+    vPeer.on('open', function () { attemptConnect(); });
+    vPeer.on('disconnected', function () {
+      setViewerStatus('Reconectando…');
+      try { vPeer.reconnect(); } catch (e) {
+        setTimeout(createViewerPeer, 4000);
+      }
+    });
+    vPeer.on('error', function (err) {
+      if (err.type === 'peer-unavailable') {
+        scheduleRetry('Cámara no disponible · reintentando…');
+      } else if (err.type === 'network' || err.type === 'server-error' ||
+                 err.type === 'socket-error' || err.type === 'socket-closed') {
+        scheduleRetry('Sin conexión con el servicio · reintentando…');
+      }
+    });
+  }
+
+  // Volver a la página (o recuperar internet) reconecta solo, sin toques.
+  // La cámara en la Mac nunca se detiene porque el iPhone se vaya o cierre.
+  function resumeIfNeeded() {
+    if (!wantConnected || !cameraId) return;
+    var v = $('remoteVideo');
+    if (vLive && v.srcObject) {
+      if (v.paused) v.play().catch(function () {});
+      return;
+    }
+    if (!vPeer || vPeer.destroyed) {
+      createViewerPeer();
+    } else if (vPeer.disconnected) {
+      try { vPeer.reconnect(); } catch (e) { createViewerPeer(); }
+    } else if (!vCall && !retryTimer) {
+      retryMs = 3000;
+      attemptConnect();
+    }
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') resumeIfNeeded();
+  });
+  window.addEventListener('pageshow', resumeIfNeeded);
+  window.addEventListener('online', resumeIfNeeded);
+
+  Promise.all([
+    window.SophieDerive.cameraPeerId(secret),
+    getMic()
+  ]).then(function (vals) {
+    cameraId = vals[0];
+    createViewerPeer();
+  });
+})();
+
+</script>
+</body>
+</html>
