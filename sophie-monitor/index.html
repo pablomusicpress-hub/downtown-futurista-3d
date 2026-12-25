@@ -587,7 +587,7 @@ button.active { background: var(--ok); color: #0a2013; }
       $('camNotify').textContent = 'enviando…';
       sendNotification(topic, 'Sophie Monitor', '🐶 Sophie está ladrando · ' + fmtTime(now))
         .then(function (server) {
-          $('camNotify').textContent = 'enviada ' + fmtTime(Date.now()) + ' (' + server.replace('https://', '') + ')';
+          $('camNotify').textContent = 'enviada ' + fmtTime(Date.now()) + ' (' + server + ')';
         })
         .catch(function () {
           $('camNotify').textContent = 'falló ' + fmtTime(Date.now()) + ' (revisa internet)';
@@ -599,7 +599,7 @@ button.active { background: var(--ok); color: #0a2013; }
       $('camNotify').textContent = 'enviando prueba…';
       sendNotification(topic, 'Sophie Monitor', 'Prueba de notificación ✅ ' + fmtTime(Date.now()))
         .then(function (server) {
-          $('camNotify').textContent = 'prueba enviada (' + server.replace('https://', '') + ')';
+          $('camNotify').textContent = 'prueba enviada (' + server + ')';
         })
         .catch(function () { $('camNotify').textContent = 'la prueba falló'; });
     };
@@ -904,7 +904,7 @@ button.active { background: var(--ok); color: #0a2013; }
   $('sensitivitySel').value = sensitivity;
   $('viewCameraLink').value = cameraLink(secret);
   $('viewViewerLink').value = viewerLink(secret);
-  $('ntfyServer').value = window.SophieDerive.NTFY_SERVERS[0].replace('https://', '');
+  $('ntfyServer').value = window.SophieDerive.NTFY_SERVERS[0];
   $('copyViewCameraLink').onclick = function () { copyText($('viewCameraLink').value, this); };
   $('copyViewViewerLink').onclick = function () { copyText($('viewViewerLink').value, this); };
   $('copyNtfyServer').onclick = function () { copyText($('ntfyServer').value, this); };
@@ -944,7 +944,7 @@ button.active { background: var(--ok); color: #0a2013; }
     $('notifyResult').textContent = 'Enviando prueba…';
     sendNotification(viewTopic, 'Sophie Monitor', 'Prueba de notificación ✅ ' + fmtTime(Date.now()))
       .then(function (server) {
-        $('notifyResult').textContent = 'Prueba enviada vía ' + server.replace('https://', '') +
+        $('notifyResult').textContent = 'Prueba enviada vía ' + server +
           '. Si no llegó al iPhone, revisa la suscripción en la app ntfy.';
       })
       .catch(function () {
