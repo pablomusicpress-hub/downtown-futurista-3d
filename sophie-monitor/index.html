@@ -148,6 +148,19 @@ button.active { background: var(--ok); color: #0a2013; }
     <button id="camTestNotify" type="button" class="secondary">Enviar notificación de prueba</button>
   </div>
 
+  <h2>Notificaciones</h2>
+  <p class="hint"><strong>Aviso inmediato:</strong> instala la app gratuita
+  <strong>Bark</strong> en tu iPhone, ábrela, acepta las notificaciones y copia
+  la clave o el link que te muestra. Pégala aquí una vez (y otra vez en tu iPhone)
+  para que esta Mac te avise en segundos cuando Sophie ladre.
+  El respaldo por WhatsApp con Peter sigue funcionando igual.</p>
+  <label for="camBarkKey">Clave de Bark (aviso inmediato)</label>
+  <div class="linkrow">
+    <input id="camBarkKey" placeholder="Pega tu clave o el link de Bark" autocomplete="off">
+    <button id="saveCamBarkKey" type="button">Guardar</button>
+  </div>
+  <p id="camBarkStatus" class="hint"></p>
+
   <p class="hint">Deja esta pestaña abierta, la tapa de la MacBook abierta y el equipo
   conectado a la corriente. La detección de ladridos funciona aunque no estés mirando.
   Tip: en Chrome activa <em>Configuración → Al iniciar → Continuar donde lo dejaste</em>
@@ -191,9 +204,19 @@ button.active { background: var(--ok); color: #0a2013; }
   </select>
 
   <h2>Notificaciones al iPhone</h2>
-  <p class="hint">Un website no puede enviar push con Safari cerrado. Para recibir el aviso
-  de ladridos instala la app gratuita <strong>ntfy</strong> y suscríbete a este topic
-  en este servidor. Si no lo haces, todo lo demás funciona igual y el ladrido se ve aquí.</p>
+  <p class="hint"><strong>Aviso inmediato:</strong> instala la app gratuita
+  <strong>Bark</strong>, ábrela, acepta las notificaciones y copia la clave o el
+  link que te muestra. Pégala aquí una vez, y otra vez en la pestaña cámara de
+  la Mac. Así el aviso de ladrido te llega en segundos, como un mensaje.</p>
+  <label for="viewBarkKey">Clave de Bark (aviso inmediato)</label>
+  <div class="linkrow">
+    <input id="viewBarkKey" placeholder="Pega tu clave o el link de Bark" autocomplete="off">
+    <button id="saveViewBarkKey" type="button">Guardar</button>
+  </div>
+  <p id="viewBarkStatus" class="hint"></p>
+  <p class="hint"><strong>Respaldo:</strong> este servidor y topic de ntfy son la
+  ruta que Peter revisa para avisarte también por WhatsApp. No tienes que tocar
+  nada aquí.</p>
   <label>Servidor ntfy</label>
   <div class="linkrow">
     <input id="ntfyServer" readonly>
@@ -204,8 +227,7 @@ button.active { background: var(--ok); color: #0a2013; }
     <input id="ntfyTopic" readonly>
     <button id="copyNtfyTopic" type="button">Copiar</button>
   </div>
-  <p class="hint">En la app ntfy: <em>+ → Suscribirse a un topic</em>, pega el topic y,
-  donde dice servidor, pon el servidor de arriba. Luego prueba:</p>
+  <p class="hint">Prueba que te llegue el aviso:</p>
   <button id="viewTestNotify" type="button" class="secondary">Enviar notificación de prueba</button>
   <p id="notifyResult" class="hint"></p>
 
@@ -394,6 +416,21 @@ button.active { background: var(--ok); color: #0a2013; }
     });
   }
 
+  // Bark: aviso inmediato al iPhone (app gratuita, sin cuenta). La clave
+  // es de Juan y vive solo en localStorage de sus equipos, nunca aquí.
+  var BARK_API = 'https://api.day.app';
+
+  // Acepta la clave sola o el link completo que muestra Bark
+  // (https://api.day.app/CLAVE/...) y devuelve la clave, o null si no
+  // se ve válida.
+  function extractBarkKey(input) {
+    var text = String(input || '').trim();
+    if (!text) return null;
+    var m = text.match(/api\.day\.app\/([A-Za-z0-9_-]+)/);
+    var key = m ? m[1] : text;
+    return /^[A-Za-z0-9_-]{8,64}$/.test(key) ? key : null;
+  }
+
   /*
    * Servidores ntfy públicos que SÍ aceptan publicar desde una página web.
    * Ojo: ntfy.sh bloquea publicar desde otros sitios web desde dic. 2026
@@ -425,6 +462,8 @@ button.active { background: var(--ok); color: #0a2013; }
     cameraPeerId: cameraPeerId,
     ntfyTopic: ntfyTopic,
     NTFY_SERVERS: NTFY_SERVERS,
+    BARK_API: BARK_API,
+    extractBarkKey: extractBarkKey,
     ICE_SERVERS: ICE_SERVERS
   };
 
@@ -446,6 +485,7 @@ button.active { background: var(--ok); color: #0a2013; }
   var LS_SECRET = 'sophie.secret';
   var LS_SENS = 'sophie.sensitivity';
   var LS_LISTEN = 'sophie.listening';
+  var LS_BARK = 'sophie.barkKey';
 
   function show(el) { el.classList.remove('hidden'); }
   function hide(el) { el.classList.add('hidden'); }
@@ -492,10 +532,27 @@ button.active { background: var(--ok); color: #0a2013; }
 
   if (!window.isSecureContext) show($('insecureWarning'));
 
-  // ---------- notificaciones ntfy ----------
-  // ntfy.sh bloquea publicar desde otros sitios web (403); se usan
-  // servidores comunitarios que sí lo permiten, con respaldo en cadena.
-  function sendNotification(topic, title, body) {
+  // ---------- notificaciones: Bark inmediato + ntfy respaldo ----------
+  // Bark manda el aviso directo al iPhone en segundos. ntfy (servidores
+  // comunitarios; ntfy.sh bloquea publicar desde otros sitios web) es el
+  // respaldo que Peter revisa para avisar por WhatsApp. Se envían ambos,
+  // siempre: Bark nunca reemplaza el respaldo.
+  function barkKey() { return localStorage.getItem(LS_BARK) || ''; }
+
+  // true = Bark lo aceptó, false = falló, null = sin clave guardada.
+  function sendBark(body) {
+    var key = barkKey();
+    if (!key) return Promise.resolve(null);
+    var url = window.SophieDerive.BARK_API + '/' + encodeURIComponent(key) +
+      '/Sophie%20Monitor/' + encodeURIComponent(body) +
+      '?level=timeSensitive&group=Sophie';
+    return fetch(url).then(function (res) {
+      return res.json().catch(function () { return null; })
+        .then(function (data) { return !!(data && data.code === 200); });
+    }).catch(function () { return false; });
+  }
+
+  function sendNtfy(topic, title, body) {
     var servers = window.SophieDerive.NTFY_SERVERS.slice();
     function attempt() {
       var server = servers.shift();
@@ -510,6 +567,55 @@ button.active { background: var(--ok); color: #0a2013; }
       }).catch(function () { return attempt(); });
     }
     return attempt();
+  }
+
+  // Resuelve { bark: true|false|null, server: string|null }; solo rechaza
+  // (con ese mismo objeto) si fallaron las dos rutas.
+  function sendNotification(topic, title, body) {
+    var barkP = sendBark(body);
+    var ntfyP = sendNtfy(topic, title, body).then(
+      function (server) { return server; },
+      function () { return null; }
+    );
+    return Promise.all([barkP, ntfyP]).then(function (vals) {
+      var result = { bark: vals[0], server: vals[1] };
+      if (!result.server && result.bark !== true) throw result;
+      return result;
+    });
+  }
+
+  function notifyText(result, test) {
+    result = result || {};
+    var parts = [];
+    if (result.bark === true) parts.push('aviso inmediato enviado ✅');
+    else if (result.bark === false) parts.push('aviso inmediato falló (revisa tu clave de Bark)');
+    else parts.push('sin clave de Bark (aviso inmediato apagado)');
+    if (result.server) parts.push('respaldo enviado (Peter te avisa por WhatsApp)');
+    else parts.push('respaldo falló');
+    return (test ? 'Prueba: ' : '') + parts.join(' · ');
+  }
+
+  function setupBarkField(inputId, btnId, statusId) {
+    var input = $(inputId);
+    var status = $(statusId);
+    input.value = barkKey();
+    if (barkKey()) status.textContent = 'Clave guardada en este equipo ✅';
+    $(btnId).onclick = function () {
+      var raw = input.value.trim();
+      if (!raw) {
+        localStorage.removeItem(LS_BARK);
+        status.textContent = 'Clave borrada. El aviso inmediato quedó apagado en este equipo.';
+        return;
+      }
+      var key = window.SophieDerive.extractBarkKey(raw);
+      if (!key) {
+        status.textContent = 'Esa clave no se ve válida. Pega la clave o el link completo que muestra la app Bark.';
+        return;
+      }
+      localStorage.setItem(LS_BARK, key);
+      input.value = key;
+      status.textContent = 'Clave guardada en este equipo ✅ Ahora toca Enviar notificación de prueba.';
+    };
   }
 
   // ---------- pantalla inicial ----------
@@ -568,6 +674,7 @@ button.active { background: var(--ok); color: #0a2013; }
     }
     function setDetectorLabel() { $('camDetector').textContent = detectorMode; }
     setDetectorLabel();
+    setupBarkField('camBarkKey', 'saveCamBarkKey', 'camBarkStatus');
 
     function sendData(msg) {
       if (dataConn && dataConn.open) { try { dataConn.send(msg); } catch (e) {} }
@@ -586,11 +693,11 @@ button.active { background: var(--ok); color: #0a2013; }
       if (!topic) return;
       $('camNotify').textContent = 'enviando…';
       sendNotification(topic, 'Sophie Monitor', '🐶 Sophie está ladrando · ' + fmtTime(now))
-        .then(function (server) {
-          $('camNotify').textContent = 'enviada ' + fmtTime(Date.now()) + ' (' + server + ')';
+        .then(function (result) {
+          $('camNotify').textContent = notifyText(result) + ' · ' + fmtTime(Date.now());
         })
-        .catch(function () {
-          $('camNotify').textContent = 'falló ' + fmtTime(Date.now()) + ' (revisa internet)';
+        .catch(function (result) {
+          $('camNotify').textContent = notifyText(result) + ' · ' + fmtTime(Date.now());
         });
     }
 
@@ -598,10 +705,12 @@ button.active { background: var(--ok); color: #0a2013; }
       if (!topic) return;
       $('camNotify').textContent = 'enviando prueba…';
       sendNotification(topic, 'Sophie Monitor', 'Prueba de notificación ✅ ' + fmtTime(Date.now()))
-        .then(function (server) {
-          $('camNotify').textContent = 'prueba enviada (' + server + ')';
+        .then(function (result) {
+          $('camNotify').textContent = notifyText(result, true);
         })
-        .catch(function () { $('camNotify').textContent = 'la prueba falló'; });
+        .catch(function (result) {
+          $('camNotify').textContent = notifyText(result, true);
+        });
     };
 
     // ----- pantalla siempre encendida (best effort) -----
@@ -909,6 +1018,7 @@ button.active { background: var(--ok); color: #0a2013; }
   $('copyViewViewerLink').onclick = function () { copyText($('viewViewerLink').value, this); };
   $('copyNtfyServer').onclick = function () { copyText($('ntfyServer').value, this); };
   $('copyNtfyTopic').onclick = function () { copyText($('ntfyTopic').value, this); };
+  setupBarkField('viewBarkKey', 'saveViewBarkKey', 'viewBarkStatus');
   $('forgetSecret').onclick = function () {
     localStorage.removeItem(LS_SECRET);
     location.href = baseUrl();
@@ -943,12 +1053,15 @@ button.active { background: var(--ok); color: #0a2013; }
     if (!viewTopic) return;
     $('notifyResult').textContent = 'Enviando prueba…';
     sendNotification(viewTopic, 'Sophie Monitor', 'Prueba de notificación ✅ ' + fmtTime(Date.now()))
-      .then(function (server) {
-        $('notifyResult').textContent = 'Prueba enviada vía ' + server +
-          '. Si no llegó al iPhone, revisa la suscripción en la app ntfy.';
+      .then(function (result) {
+        $('notifyResult').textContent = notifyText(result, true) +
+          (result.bark === true
+            ? '. Te tiene que llegar ya, como un mensaje.'
+            : '. Pega tu clave de Bark arriba para el aviso inmediato.');
       })
-      .catch(function () {
-        $('notifyResult').textContent = 'La prueba falló. Revisa tu conexión e inténtalo otra vez.';
+      .catch(function (result) {
+        $('notifyResult').textContent = notifyText(result, true) +
+          '. Revisa tu conexión e inténtalo otra vez.';
       });
   };
 
