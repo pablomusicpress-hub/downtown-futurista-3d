@@ -819,7 +819,7 @@ button.active { background: var(--ok); color: #0a2013; }
       peer.on('connection', function (conn) {
         if (dataConn && dataConn.open) { try { dataConn.close(); } catch (e) {} }
         dataConn = conn;
-        conn.on('open', sendStatus);
+        conn.on('open', function () { sendStatus(); callViewer(conn.peer); });
         conn.on('data', function (msg) {
           if (!msg || typeof msg !== 'object') return;
           if (msg.type === 'settings' &&
@@ -830,14 +830,25 @@ button.active { background: var(--ok); color: #0a2013; }
             $('camSensitivity').textContent = sensitivity;
             sendStatus();
           }
+          if (msg.type === 'watch' || msg.type === 'settings') callViewer(conn.peer);
         });
         conn.on('close', function () { if (dataConn === conn) dataConn = null; });
       });
-      peer.on('call', function (call) {
-        if (!localStream) { try { call.close(); } catch (e) {} return; }
+      // La cámara llama al iPhone (no al revés): la oferta WebRTC debe
+      // incluir el video. Si el iPhone llamara solo con su micrófono, la
+      // respuesta no podría agregar video y se vería pantalla negra.
+      function callViewer(viewerId) {
+        if (!peer || peer.disconnected || peer.destroyed) return;
+        if (mediaCall && mediaCall.peer === viewerId && mediaCall.open) return;
+        if (!localStream) {
+          setTimeout(function () {
+            if (dataConn && dataConn.peer === viewerId) callViewer(viewerId);
+          }, 1000);
+          return;
+        }
         if (mediaCall) { try { mediaCall.close(); } catch (e) {} }
+        var call = peer.call(viewerId, localStream);
         mediaCall = call;
-        call.answer(localStream);
         setStatus('En vivo con el iPhone', true);
         call.on('stream', function (remote) {
           var ra = $('remoteAudio');
@@ -861,7 +872,7 @@ button.active { background: var(--ok); color: #0a2013; }
             if (st === 'failed' || st === 'closed') { try { call.close(); } catch (e) {} ended(); }
           });
         }
-      });
+      }
     }
     var peerRecreateTimer = null;
     function schedulePeerRecreate() {
@@ -1081,7 +1092,10 @@ button.active { background: var(--ok); color: #0a2013; }
 
     vData = vPeer.connect(cameraId, { serialization: 'json', reliable: true });
     vData.on('open', function () {
-      try { vData.send({ type: 'settings', sensitivity: sensitivity }); } catch (e) {}
+      try {
+        vData.send({ type: 'settings', sensitivity: sensitivity });
+        vData.send({ type: 'watch' });
+      } catch (e) {}
     });
     vData.on('data', function (msg) {
       if (!msg || typeof msg !== 'object') return;
@@ -1096,18 +1110,22 @@ button.active { background: var(--ok); color: #0a2013; }
       }
     });
 
-    var call = vPeer.call(cameraId, micStream);
-    vCall = call;
-    var gotStream = false;
+    // La cámara nos llama con video+audio; aquí solo pedimos ver (watch)
+    // y esperamos su llamada. Llamar nosotros solo con micrófono haría
+    // que el video nunca llegara (pantalla negra).
     clearTimeout(streamTimer);
     streamTimer = setTimeout(function () {
-      if (!gotStream && wantConnected) {
-        try { call.close(); } catch (e) {}
+      if (!vLive && wantConnected) {
         scheduleRetry('Cámara no disponible · reintentando…');
       }
     }, 9000);
+  }
+
+  function handleIncomingCall(call) {
+    if (vCall) { try { vCall.close(); } catch (e) {} }
+    vCall = call;
+    call.answer(micStream);
     call.on('stream', function (remote) {
-      gotStream = true;
       vLive = true;
       clearTimeout(streamTimer);
       retryMs = 3000;
@@ -1148,6 +1166,7 @@ button.active { background: var(--ok); color: #0a2013; }
   function createViewerPeer() {
     vPeer = new Peer(peerConfig);
     vPeer.on('open', function () { attemptConnect(); });
+    vPeer.on('call', handleIncomingCall);
     vPeer.on('disconnected', function () {
       setViewerStatus('Reconectando…');
       try { vPeer.reconnect(); } catch (e) {
